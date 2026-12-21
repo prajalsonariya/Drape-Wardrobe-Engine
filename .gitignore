@@ -1,0 +1,24 @@
+# Dependencies
+node_modules/
+/.pnp
+.pnp.js
+
+# Next.js build output
+/.next/
+/out/
+
+# Local environment files (never commit secrets)
+.env
+.env*.local
+
+# Testing
+/coverage/
+
+# OS / Editor
+.DS_Store
+*.log
+npm-debug.log*
+.vercel
+
+# Dead legacy 3D .glb models (77MB, unused by active 2.5D Drape engine)
+/public/models/

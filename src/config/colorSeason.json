@@ -1,0 +1,28 @@
+{
+  "id": "deep-autumn",
+  "clientName": "Default Preset",
+  "season": "Deep Autumn",
+  "clientProfile": "Warm golden-olive skin, dark hair/eyes/beard",
+  "bestShades": [
+    { "name": "Warm Cream", "hex": "#EAE2D3", "note": "Soft base light" },
+    { "name": "Beige", "hex": "#C8B99F", "note": "Warm neutral anchor" },
+    { "name": "Espresso Brown", "hex": "#4A3326", "note": "Rich signature dark" },
+    { "name": "Charcoal", "hex": "#2B2E34", "note": "Balanced neutral dark" },
+    { "name": "Deep Navy", "hex": "#1C2638", "note": "Authoritative dark" },
+    { "name": "Olive Green", "hex": "#4A583E", "note": "Core earth accent" },
+    { "name": "Forest Green", "hex": "#263C2E", "note": "Deep natural tone" },
+    { "name": "Burgundy", "hex": "#5C222E", "note": "Refined warm depth" },
+    { "name": "Rust", "hex": "#944830", "note": "Terracotta accent" },
+    { "name": "Deep Teal", "hex": "#1E494E", "note": "Rich cool-warm bridge" }
+  ],
+  "avoidShades": [
+    { "name": "Baby Blue", "hex": "#B6D8F2", "reason": "Icy pastel washes warmth" },
+    { "name": "Pale Mint", "hex": "#C4EFE0", "reason": "Icy pastel clashes undertone" },
+    { "name": "Lavender", "hex": "#D4C6EC", "reason": "Icy pastel flattens contrast" },
+    { "name": "Cool Light Grey", "hex": "#C8CED6", "reason": "Cool cast dulls olive skin" },
+    { "name": "Stark Bright White", "hex": "#FFFFFF", "reason": "Too harsh vs Warm Cream" },
+    { "name": "Neon Green", "hex": "#39FF14", "reason": "Neon impulse trap" },
+    { "name": "Neon Pink", "hex": "#FF10F0", "reason": "Neon impulse trap" },
+    { "name": "Electric Cyan", "hex": "#00F0FF", "reason": "Neon impulse trap" }
+  ]
+}
