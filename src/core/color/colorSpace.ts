@@ -377,3 +377,31 @@ export function applyColorMicroNudge(
   const lin = oklabToLinearRgb(adjustedLab);
   return linearToHex([clamp01(lin[0]), clamp01(lin[1]), clamp01(lin[2])]);
 }
+
+/**
+ * Wider OKLab/OKLCH human-eye matching adjustment for Full-Screen
+ * "Phone-on-Cloth" Shade Match Mode where the user lays their phone
+ * directly on the garment to match the exact shade.
+ * Ranges: lightness [-0.35..+0.35], warmth [-0.25..+0.25], saturation [-0.30..+0.30].
+ */
+export function applyScreenMatchAdjust(
+  baseHex: string,
+  adj: { lightness: number; warmth: number; saturation: number }
+): string {
+  const l = Math.max(-0.35, Math.min(0.35, adj.lightness));
+  const w = Math.max(-0.25, Math.min(0.25, adj.warmth));
+  const s = Math.max(-0.3, Math.min(0.3, adj.saturation));
+
+  const lab = linearRgbToOklab(hexToLinearRgb(baseHex));
+  const lch = oklabToOklch(lab);
+
+  const adjustedL = clamp01(lab.L + l);
+  const adjustedC = Math.max(0, lch.C * (1 + s * 2.5));
+  const adjustedLab = oklchToOklab({ L: adjustedL, C: adjustedC, H: lch.H });
+  // Shift warm-cool gently along OKLab b (yellow/blue) and a (red/green) axes
+  adjustedLab.b += w * 0.25;
+  adjustedLab.a += w * 0.06;
+
+  const lin = oklabToLinearRgb(adjustedLab);
+  return linearToHex([clamp01(lin[0]), clamp01(lin[1]), clamp01(lin[2])]);
+}

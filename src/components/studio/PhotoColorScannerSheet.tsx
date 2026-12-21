@@ -1,9 +1,9 @@
 "use client";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, Camera, CheckCircle2, RotateCcw, Upload, X } from "lucide-react";
+import { AlertTriangle, Camera, CheckCircle2, RotateCcw, Smartphone, Upload, X } from "lucide-react";
 import { PrimaryGarmentTab } from "@/types/templates";
-import { applyColorMicroNudge } from "@/core/color/colorSpace";
+import { applyColorMicroNudge, applyScreenMatchAdjust } from "@/core/color/colorSpace";
 import {
   DecodedGarmentColor,
   ILLUMINANT_PRESET_META,
@@ -22,6 +22,8 @@ interface PhotoColorScannerSheetProps {
   /** Optional 2.5D preview target (defaults to plain tee in Buy Check) */
   previewSlot?: PrimaryGarmentTab;
   previewTemplateId?: string;
+  initialHex?: string;
+  startInScreenMatch?: boolean;
   onApplyHex: (hex: string) => void;
   onNeedCalibrationCard?: () => void;
   onClose: () => void;
@@ -41,14 +43,28 @@ const PRESET_IDS: LightingPresetId[] = [
 export const PhotoColorScannerSheet: React.FC<PhotoColorScannerSheetProps> = ({
   previewSlot = "base",
   previewTemplateId = "tshirt_default",
+  initialHex,
+  startInScreenMatch = false,
   onApplyHex,
   onNeedCalibrationCard,
   onClose,
 }) => {
   const [mode, setMode] = useState<"reference" | "preset">("reference");
-  const [referenceType, setReferenceType] = useState<ReferenceType>("gray_card");
+  const [referenceType, setReferenceType] = useState<ReferenceType>("white_paper");
   const [lightingPreset, setLightingPreset] =
     useState<LightingPresetId>("daylight_6500k");
+
+  // Full-screen "Phone-on-Cloth" match state
+  const [screenMatchOpen, setScreenMatchOpen] = useState(startInScreenMatch);
+  const [screenMatchBaseHex, setScreenMatchBaseHex] = useState(
+    initialHex?.toUpperCase() ?? "#767676"
+  );
+  const [screenAdj, setScreenAdj] = useState({
+    lightness: 0,
+    warmth: 0,
+    saturation: 0,
+  });
+  const [showScreenDock, setShowScreenDock] = useState(true);
 
   const [imageUrl, setImageUrl] = useState<string | null>(null);
   const [imageData, setImageData] = useState<ImageData | null>(null);
@@ -128,12 +144,30 @@ export const PhotoColorScannerSheet: React.FC<PhotoColorScannerSheetProps> = ({
   }, [imageData, mode, referenceType, refPos, garmentPos, lightingPreset]);
 
   const finalHex = useMemo(() => {
-    if (!decoded) return "#767676";
+    if (!decoded) return initialHex?.toUpperCase() ?? "#767676";
     if (nudge.warmth === 0 && nudge.lightness === 0 && nudge.depth === 0) {
       return decoded.hex;
     }
     return applyColorMicroNudge(decoded.hex, nudge);
-  }, [decoded, nudge]);
+  }, [decoded, nudge, initialHex]);
+
+  const screenMatchedHex = useMemo(() => {
+    if (
+      screenAdj.lightness === 0 &&
+      screenAdj.warmth === 0 &&
+      screenAdj.saturation === 0
+    ) {
+      return screenMatchBaseHex;
+    }
+    return applyScreenMatchAdjust(screenMatchBaseHex, screenAdj);
+  }, [screenMatchBaseHex, screenAdj]);
+
+  const openScreenMatchWith = (baseHex: string) => {
+    setScreenMatchBaseHex(baseHex.toUpperCase());
+    setScreenAdj({ lightness: 0, warmth: 0, saturation: 0 });
+    setShowScreenDock(true);
+    setScreenMatchOpen(true);
+  };
 
   const updatePointerPos = (clientX: number, clientY: number) => {
     if (!dragging || !stageRef.current) return;
@@ -146,6 +180,112 @@ export const PhotoColorScannerSheet: React.FC<PhotoColorScannerSheetProps> = ({
 
   const clippingStatus = decoded?.clippingWarning ?? null;
   const badgeIsWarning = clippingStatus !== null;
+
+  if (screenMatchOpen) {
+    return (
+      <div
+        className="fixed inset-0 z-[80] flex flex-col justify-end select-none touch-none"
+        style={{ backgroundColor: screenMatchedHex }}
+        onClick={() => setShowScreenDock((v) => !v)}
+      >
+        {/* Subtle tap hint when dock is hidden */}
+        {!showScreenDock && (
+          <div className="fixed bottom-[max(20px,env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 px-3 py-1 rounded-full bg-black/55 text-white/90 text-[10px] font-medium backdrop-blur-xs pointer-events-none">
+            Tap anywhere for controls
+          </div>
+        )}
+
+        {/* Minimal Floating Matte Dock */}
+        {showScreenDock && (
+          <div
+            className="mx-3 mb-[max(16px,env(safe-area-inset-bottom))] max-w-md sm:mx-auto w-[calc(100%-24px)] rounded-2xl bg-[#111111]/88 text-[#F2F1EE] border border-white/12 p-4 backdrop-blur-sm space-y-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <div className="space-y-0.5">
+                <div className="text-[11px] font-semibold tracking-[0.14em] uppercase">
+                  Phone-on-Cloth Match
+                </div>
+                <div className="text-[10px] text-white/55">
+                  Lay screen on fabric · Tap color to hide dock
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="font-mono text-xs font-semibold">
+                  {screenMatchedHex}
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setScreenAdj({ lightness: 0, warmth: 0, saturation: 0 })
+                  }
+                  aria-label="Reset shade adjustments"
+                  className="p-1.5 rounded-full bg-white/10 text-white/75 hover:text-white"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              {(
+                [
+                  { key: "lightness", label: "Lightness", min: -0.35, max: 0.35 },
+                  { key: "warmth", label: "Warmth", min: -0.25, max: 0.25 },
+                  { key: "saturation", label: "Depth / Sat", min: -0.3, max: 0.3 },
+                ] as const
+              ).map(({ key, label, min, max }) => (
+                <label key={key} className="flex items-center gap-2 text-[11px]">
+                  <span className="w-20 text-white/70">{label}</span>
+                  <input
+                    type="range"
+                    min={min}
+                    max={max}
+                    step={0.01}
+                    value={screenAdj[key]}
+                    onChange={(e) =>
+                      setScreenAdj((prev) => ({
+                        ...prev,
+                        [key]: Number(e.target.value),
+                      }))
+                    }
+                    className="flex-1 accent-[#F2F1EE]"
+                  />
+                  <span className="w-10 text-right font-mono text-[10px] text-white/65">
+                    {screenAdj[key] >= 0 ? "+" : ""}
+                    {Math.round(screenAdj[key] * 100)}%
+                  </span>
+                </label>
+              ))}
+            </div>
+
+            <div className="flex items-center gap-2 pt-0.5">
+              <button
+                type="button"
+                onClick={() => {
+                  if (startInScreenMatch && !imageUrl) {
+                    onClose();
+                  } else {
+                    setScreenMatchOpen(false);
+                  }
+                }}
+                className="px-4 py-2.5 rounded-full border border-white/18 text-[11px] font-medium text-white/80"
+              >
+                Back
+              </button>
+              <button
+                type="button"
+                onClick={() => onApplyHex(screenMatchedHex)}
+                className="flex-1 py-2.5 rounded-full bg-[#F2F1EE] text-[#111111] text-xs font-semibold"
+              >
+                Save Exact Shade ({screenMatchedHex})
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="fixed inset-0 z-[70] bg-[#0F0F10] text-[#F2F1EE] flex flex-col overflow-hidden">
@@ -531,13 +671,23 @@ export const PhotoColorScannerSheet: React.FC<PhotoColorScannerSheetProps> = ({
             </div>
           )}
 
-          <button
-            type="button"
-            onClick={() => onApplyHex(finalHex)}
-            className="w-full py-3 rounded-full bg-[#F2F1EE] text-[#111111] text-xs font-semibold tracking-wide active:scale-[0.99] transition"
-          >
-            Use Exact Shade ({finalHex})
-          </button>
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => openScreenMatchWith(finalHex)}
+              className="py-3 rounded-full bg-[#1C1C1E] border border-white/18 text-[#F2F1EE] text-xs font-medium inline-flex items-center justify-center gap-1.5 active:scale-[0.99] transition"
+            >
+              <Smartphone className="w-3.5 h-3.5" />
+              Screen Match
+            </button>
+            <button
+              type="button"
+              onClick={() => onApplyHex(finalHex)}
+              className="py-3 rounded-full bg-[#F2F1EE] text-[#111111] text-xs font-semibold tracking-wide active:scale-[0.99] transition"
+            >
+              Use Shade ({finalHex})
+            </button>
+          </div>
         </div>
       )}
     </div>
