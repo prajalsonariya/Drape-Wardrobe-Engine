@@ -15,11 +15,13 @@ import {
   GarmentItem,
   Organization,
   Outfit,
+  StylingPreference,
   UserProfile,
   WearLog,
 } from "@/core/domain/schemas";
 import {
   ColorProfileV2,
+  DressMeMode,
   RoomIntent,
   StylingOccasion,
 } from "@/core/domain/colorProfile";
@@ -65,6 +67,7 @@ export interface LibraryItem {
   templateId: string;
   hex: string;
   status: ItemOwnership;
+  stylingPreference?: StylingPreference;
   notes?: string;
   price?: number;
   createdAt: string;
@@ -278,6 +281,7 @@ interface StudioStore {
   lockedSlots: Partial<Record<PrimaryGarmentTab, string>>;
   activeOccasion: StylingOccasion;
   roomIntent: RoomIntent;
+  dressMeMode: DressMeMode;
   lastRecipeCaption: string | null;
   lastRecipeBrief: StylistBrief | null;
 
@@ -354,8 +358,10 @@ interface StudioStore {
   clearColorProfile: () => void;
   setActiveOccasion: (occ: StylingOccasion) => void;
   setRoomIntent: (intent: RoomIntent) => void;
+  setDressMeMode: (mode: DressMeMode) => void;
   toggleLockSlot: (slot: PrimaryGarmentTab) => void;
   dressMe: (shuffleIdx?: number) => string | null;
+  styleLibraryItem: (id: string) => string | null;
   wearToday: () => void;
   vetoCurrentOutfit: () => void;
 }
@@ -368,6 +374,7 @@ function garmentToLibraryItem(g: GarmentItem): LibraryItem {
     templateId: g.templateId,
     hex: g.hex,
     status: g.status,
+    stylingPreference: g.stylingPreference,
     notes: g.notes,
     price: minorToMajor(g.priceMinor),
     createdAt: g.createdAt.slice(0, 10),
@@ -440,6 +447,7 @@ export const useStudioStore = create<StudioStore>()(
       lockedSlots: {},
       activeOccasion: "friends",
       roomIntent: "auto",
+      dressMeMode: "balanced",
       lastRecipeCaption: null,
       lastRecipeBrief: null,
 
@@ -586,6 +594,7 @@ export const useStudioStore = create<StudioStore>()(
               templateId: newItem.templateId,
               hex: newItem.hex,
               status: newItem.status,
+              stylingPreference: newItem.stylingPreference,
               notes: newItem.notes,
               priceMajor: newItem.price,
               currency: "INR",
@@ -622,6 +631,9 @@ export const useStudioStore = create<StudioStore>()(
               ...(patch.name !== undefined ? { name: patch.name } : {}),
               ...(patch.hex !== undefined ? { hex: patch.hex.toUpperCase() } : {}),
               ...(patch.status !== undefined ? { status: patch.status } : {}),
+              ...(patch.stylingPreference !== undefined
+                ? { stylingPreference: patch.stylingPreference }
+                : {}),
               ...(patch.notes !== undefined ? { notes: patch.notes } : {}),
               ...(patch.templateId !== undefined
                 ? { templateId: patch.templateId }
@@ -732,6 +744,7 @@ export const useStudioStore = create<StudioStore>()(
               templateId: copy.templateId,
               hex: copy.hex,
               status: copy.status,
+              stylingPreference: copy.stylingPreference,
               notes: copy.notes,
               priceMajor: copy.price,
               currency: "INR",
@@ -1026,6 +1039,7 @@ export const useStudioStore = create<StudioStore>()(
       clearColorProfile: () => set({ colorProfile: null, lastRecipeCaption: null }),
       setActiveOccasion: (activeOccasion) => set({ activeOccasion }),
       setRoomIntent: (roomIntent) => set({ roomIntent }),
+      setDressMeMode: (dressMeMode) => set({ dressMeMode }),
 
       toggleLockSlot: (slot) =>
         set((s) => {
@@ -1054,6 +1068,7 @@ export const useStudioStore = create<StudioStore>()(
           templateId: i.templateId,
           hex: i.hex,
           status: i.status,
+          stylingPreference: i.stylingPreference,
           priceMinor: majorToMinor(i.price),
           currency: "INR",
           ...createAuditMeta(),
@@ -1069,6 +1084,8 @@ export const useStudioStore = create<StudioStore>()(
             roomIntent: s.roomIntent,
             lockedSlots: s.lockedSlots,
             allowBrokenSuit: !s.suitSynced,
+            dressMeMode: s.dressMeMode,
+            savedOutfits: s.savedOutfits,
           }
         );
         if (recipes.length === 0) return null;
@@ -1108,6 +1125,28 @@ export const useStudioStore = create<StudioStore>()(
           },
         });
         return pick.caption;
+      },
+
+      styleLibraryItem: (id) => {
+        const item = get().library.find((i) => i.id === id);
+        if (!item) return null;
+        set((s) => ({
+          appTab: "outfit",
+          selectedGarment: item.slot,
+          lockedSlots: { [item.slot]: item.id },
+          outfit: patchOutfitSlot(s.outfit, item.slot, {
+            templateId: item.templateId,
+            hex: item.hex,
+            itemId: item.id,
+            enabled:
+              item.slot === "outer" ||
+              item.slot === "mid" ||
+              item.slot === "tie"
+                ? true
+                : undefined,
+          }),
+        }));
+        return get().dressMe(0);
       },
 
       wearToday: () => {
@@ -1183,6 +1222,7 @@ export const useStudioStore = create<StudioStore>()(
         shaderParams: state.shaderParams,
         suitSynced: state.suitSynced,
         colorProfile: state.colorProfile,
+        dressMeMode: state.dressMeMode,
         wearLogs: state.wearLogs,
         vetoedSignatures: state.vetoedSignatures,
       }),

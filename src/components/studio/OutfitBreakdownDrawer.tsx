@@ -140,6 +140,12 @@ export const OutfitBreakdownDrawer: React.FC<OutfitBreakdownDrawerProps> = ({
                 <span className="font-medium text-[#1A1918]">Metals &amp; Finish: </span>
                 {lastRecipeBrief.metalsAndFinishTip}
               </p>
+              {lastRecipeBrief.rotationNote && (
+                <p>
+                  <span className="font-medium text-[#1A1918]">Wardrobe Rotation: </span>
+                  {lastRecipeBrief.rotationNote}
+                </p>
+              )}
             </div>
             {lastRecipeBrief.antiPsychologyAlerts.length > 0 && (
               <div className="space-y-1 pt-1">

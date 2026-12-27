@@ -14,6 +14,7 @@ import { LiveTemplatePreview } from "./LiveTemplatePreview";
 import { PhotoColorScannerSheet } from "./PhotoColorScannerSheet";
 import { APP_NAME } from "@/config/app";
 import { hexToHsv, hsvToHex } from "@/engine/colorScience";
+import { getNearestColorName } from "@/core/color/colorNames";
 
 const CATEGORY_TABS: { id: PrimaryGarmentTab; label: string }[] = [
   { id: "outer", label: "Jackets" },
@@ -152,7 +153,7 @@ export const AddPieceSheet: React.FC<AddPieceSheetProps> = ({
     if (!activeTpl) return;
     const shade =
       NEUTRAL_SWATCHES.find((s) => s.hex.toLowerCase() === hex.toLowerCase())
-        ?.name ?? hex.toUpperCase();
+        ?.name ?? getNearestColorName(hex);
     addLibraryItem({
       name: name.trim() || `${shade} ${activeTpl.label}`,
       slot: category,
@@ -190,8 +191,8 @@ export const AddPieceSheet: React.FC<AddPieceSheetProps> = ({
       </header>
 
       {/* Matte Category Strip (zero glow, zero floating glossy bubbles) */}
-      <div className="border-b border-white/[0.07] px-3 shrink-0">
-        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar max-w-2xl mx-auto">
+      <div className="relative border-b border-white/[0.07] px-3 shrink-0">
+        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar max-w-2xl mx-auto pr-4">
           {CATEGORY_TABS.map((tab) => {
             const count = GARMENT_TEMPLATES.filter(
               (t) => t.slot === tab.id
@@ -215,6 +216,7 @@ export const AddPieceSheet: React.FC<AddPieceSheetProps> = ({
             );
           })}
         </div>
+        <div className="pointer-events-none absolute inset-y-0 right-0 w-6 bg-gradient-to-l from-[#0F0F10] to-transparent" />
       </div>
 
       {/* HERO SPOTLIGHT CAROUSEL (Garment is the ONLY thing that shines) */}
@@ -400,8 +402,9 @@ export const AddPieceSheet: React.FC<AddPieceSheetProps> = ({
       {/* BOTTOM MATTE CONTROLS (ZERO gloss, ZERO light bleed) */}
       <div className="shrink-0 w-full max-w-md mx-auto px-4 pb-[max(18px,env(safe-area-inset-bottom))] pt-1 space-y-3">
         {/* Swatch Row */}
-        <div className="overflow-x-auto no-scrollbar py-1">
-          <div className="flex items-center gap-1.5 sm:gap-2 w-max mx-auto px-1">
+        <div className="relative">
+          <div className="overflow-x-auto no-scrollbar py-1 pr-4">
+            <div className="flex items-center gap-1.5 sm:gap-2 w-max mx-auto px-1">
             {NEUTRAL_SWATCHES.map((s) => {
               const active = hex.toLowerCase() === s.hex.toLowerCase();
               return (
@@ -440,6 +443,8 @@ export const AddPieceSheet: React.FC<AddPieceSheetProps> = ({
               Scan
             </button>
           </div>
+          </div>
+          <div className="pointer-events-none absolute inset-y-0 right-0 w-6 bg-gradient-to-l from-[#0F0F10] to-transparent" />
         </div>
 
         {/* Expandable 16.7M Color Picker (matte) */}

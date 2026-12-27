@@ -49,6 +49,13 @@ export const RoomIntentSchema = z.enum([
 ]);
 export type RoomIntent = z.infer<typeof RoomIntentSchema>;
 
+export const DressMeModeSchema = z.enum([
+  "best_match",
+  "balanced",
+  "full_closet",
+]);
+export type DressMeMode = z.infer<typeof DressMeModeSchema>;
+
 export const PersonaArchetypeIdSchema = z.enum([
   "quiet_executive",
   "warm_founder",

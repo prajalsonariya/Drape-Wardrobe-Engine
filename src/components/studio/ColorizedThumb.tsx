@@ -62,15 +62,23 @@ export const ColorizedThumb: React.FC<ColorizedThumbProps> = ({
         const lg = Math.pow(tg / 255, 2.2);
         const lb = Math.pow(tb / 255, 2.2);
         const targetL = (0.299 * tr + 0.587 * tg + 0.114 * tb) / 255;
+        // Automatic highlight-lift curve for ultra-dark garments (L* < 0.22)
+        // so collars, buttons, and pleats remain readable in Library thumbnails.
+        const isUltraDark = targetL < 0.22;
+        const darkLift = isUltraDark ? (0.22 - targetL) * 0.22 : 0;
 
         for (let i = 0; i < d.length; i += 4) {
           const a = d[i + 3];
           if (a < 10) continue;
           const lum = (0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]) / 255;
-          const shade = Math.pow(Math.min(1.08, Math.max(0.25, lum / 0.91)), targetL < 0.35 ? 1.75 : 1.05);
-          d[i] = Math.min(255, Math.max(0, Math.round(Math.pow(lr * shade, 1 / 2.2) * 255)));
-          d[i + 1] = Math.min(255, Math.max(0, Math.round(Math.pow(lg * shade, 1 / 2.2) * 255)));
-          d[i + 2] = Math.min(255, Math.max(0, Math.round(Math.pow(lb * shade, 1 / 2.2) * 255)));
+          const normLum = Math.min(1.08, Math.max(0.22, lum / 0.91));
+          const shade = isUltraDark
+            ? Math.pow(normLum, 1.35)
+            : Math.pow(normLum, targetL < 0.35 ? 1.55 : 1.05);
+          const specLift = isUltraDark ? darkLift * Math.pow(normLum, 2.4) : 0;
+          d[i] = Math.min(255, Math.max(0, Math.round(Math.pow(Math.min(1, lr * shade + specLift), 1 / 2.2) * 255)));
+          d[i + 1] = Math.min(255, Math.max(0, Math.round(Math.pow(Math.min(1, lg * shade + specLift), 1 / 2.2) * 255)));
+          d[i + 2] = Math.min(255, Math.max(0, Math.round(Math.pow(Math.min(1, lb * shade + specLift), 1 / 2.2) * 255)));
         }
         ctx.putImageData(imgData, 0, 0);
       })

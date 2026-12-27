@@ -1,4 +1,9 @@
-import { ColorProfileV2, RoomIntent, StylingOccasion } from "@/core/domain/colorProfile";
+import {
+  ColorProfileV2,
+  DressMeMode,
+  RoomIntent,
+  StylingOccasion,
+} from "@/core/domain/colorProfile";
 import { GarmentItem, WearLog } from "@/core/domain/schemas";
 
 export type EvidenceTier = "physics" | "empirical" | "heuristic";
@@ -64,6 +69,13 @@ export interface OutfitEvaluationContext {
   redSneakersMode: boolean;
   allowBrokenSuit: boolean;
   isDaytime: boolean;
+  dressMeMode?: DressMeMode;
+  savedOutfits?: Array<{
+    baseItemId: string | null;
+    outerItemId: string | null;
+    bottomItemId: string | null;
+    shoesItemId: string | null;
+  }>;
 }
 
 export interface StylistBrief {
@@ -73,4 +85,5 @@ export interface StylistBrief {
   opticalPhysicsNote: string;
   metalsAndFinishTip: string;
   antiPsychologyAlerts: string[];
+  rotationNote?: string;
 }

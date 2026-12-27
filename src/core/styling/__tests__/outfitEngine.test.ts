@@ -31,7 +31,9 @@ function makeGarment(
   };
 }
 
-function makeDeepAutumnProfile(contrast: "low" | "high" = "high"): ColorProfileV2 {
+function makeDeepAutumnProfile(
+  contrast: "low" | "medium_high" | "high" = "high"
+): ColorProfileV2 {
   const preset = TWELVE_SEASON_PRESETS.find((p) => p.id === "deep_autumn")!;
   return {
     id: newUuid(),
@@ -322,5 +324,243 @@ describe("Outfit Recipe Engine & Deliberate Buy Check", () => {
       []
     );
     expect(trap.verdict).toBe("Impulse Trap");
+  });
+
+  it("rescues a hard-avoid base underneath an in-palette jacket (Jacket Anchor Rescue)", () => {
+    const profile = makeDeepAutumnProfile("high");
+    const avoidTee = makeGarment({
+      name: "Icy Baby Blue Tee",
+      slot: "base",
+      templateId: "tshirt_default",
+      hex: "#BBD4E8",
+    });
+    const espressoJacket = makeGarment({
+      name: "Espresso Overshirt",
+      slot: "outer",
+      templateId: "overshirt_default",
+      hex: "#3B2820",
+    });
+    const pants = makeGarment({
+      name: "Charcoal Chinos",
+      slot: "bottom",
+      templateId: "chinos_default",
+      hex: "#34373B",
+    });
+    const shoes = makeGarment({
+      name: "Cream Sneakers",
+      slot: "shoes",
+      templateId: "minimal_sneakers",
+      hex: "#EFE7DA",
+    });
+
+    const recipes = generateOutfitRecipes(
+      [avoidTee, espressoJacket, pants, shoes],
+      profile,
+      [],
+      [],
+      { occasion: "smart_casual", dressMeMode: "balanced" }
+    );
+
+    const rescued = recipes.find((r) => r.outfit.outer?.id === espressoJacket.id);
+    const solo = recipes.find((r) => r.outfit.outer === null);
+
+    expect(rescued).toBeDefined();
+    expect(solo).toBeDefined();
+    expect(rescued!.hasHardAvoidNearFace).toBe(false);
+    expect(
+      rescued!.evaluations.some((e) => e.alertCode === "JACKET_RESCUE")
+    ).toBe(true);
+    expect(rescued!.brief.opticalPhysicsNote).toContain(espressoJacket.name);
+    expect(solo!.hasHardAvoidNearFace).toBe(true);
+    expect(recipes.indexOf(rescued!)).toBeLessThan(recipes.indexOf(solo!));
+  });
+
+  it("honors stylingPreference solo_ok and prefer_jacket overrides", () => {
+    const profile = makeDeepAutumnProfile("high");
+    const soloOkAvoid = makeGarment({
+      name: "Baby Blue Fav Tee",
+      slot: "base",
+      templateId: "tshirt_default",
+      hex: "#BBD4E8",
+      stylingPreference: "solo_ok",
+    });
+    const pants = makeGarment({
+      name: "Charcoal Chinos",
+      slot: "bottom",
+      templateId: "chinos_default",
+      hex: "#34373B",
+    });
+    const shoes = makeGarment({
+      name: "Sneakers",
+      slot: "shoes",
+      templateId: "minimal_sneakers",
+      hex: "#EFE7DA",
+    });
+
+    const soloRes = generateOutfitRecipes(
+      [soloOkAvoid, pants, shoes],
+      profile,
+      [],
+      [],
+      { occasion: "friends", dressMeMode: "balanced" }
+    );
+    expect(soloRes[0].hasHardAvoidNearFace).toBe(false);
+    expect(
+      soloRes[0].evaluations.some((e) => e.alertCode === "FACE_FRAME_AVOID")
+    ).toBe(false);
+
+    const preferJacketTee = makeGarment({
+      name: "Cream Graphic Tee",
+      slot: "base",
+      templateId: "tshirt_default",
+      hex: "#EFE7DA",
+      stylingPreference: "prefer_jacket",
+    });
+    const jacket = makeGarment({
+      name: "Olive Overshirt",
+      slot: "outer",
+      templateId: "overshirt_default",
+      hex: "#525B40",
+    });
+    const pjRes = generateOutfitRecipes(
+      [preferJacketTee, jacket, pants, shoes],
+      profile,
+      [],
+      [],
+      { occasion: "friends", dressMeMode: "balanced" }
+    );
+    expect(pjRes[0].outfit.outer?.id).toBe(jacket.id);
+    const pjSolo = pjRes.find((r) => r.outfit.outer === null);
+    expect(pjSolo).toBeDefined();
+    expect(pjRes[0].breakdown.knowledgeDelta).toBeGreaterThan(
+      pjSolo!.breakdown.knowledgeDelta
+    );
+  });
+
+  it("shifts rotation priority across best_match, balanced, and full_closet modes", () => {
+    const profile = makeDeepAutumnProfile("high");
+    const topPaletteTee = makeGarment({
+      name: "Warm Cream Tee",
+      slot: "base",
+      templateId: "tshirt_default",
+      hex: "#EFE7DA",
+    });
+    const altTee = makeGarment({
+      name: "Sand Edge Tee",
+      slot: "base",
+      templateId: "tshirt_default",
+      hex: "#A89B8B",
+    });
+    const pants = makeGarment({
+      name: "Charcoal Chinos",
+      slot: "bottom",
+      templateId: "chinos_default",
+      hex: "#34373B",
+    });
+    const shoes = makeGarment({
+      name: "Cream Sneakers",
+      slot: "shoes",
+      templateId: "minimal_sneakers",
+      hex: "#EFE7DA",
+    });
+
+    const now = new Date("2026-12-27T10:00:00.000Z");
+    const makeLog = (daysAgo: number): WearLog => {
+      const d = new Date(now.getTime() - daysAgo * 86400_000);
+      return {
+        id: newUuid(),
+        organizationId: ORG_ID,
+        ownerUserId: USER_ID,
+        outfitId: null,
+        garmentItemIds: [topPaletteTee.id],
+        wornOnDate: d.toISOString().slice(0, 10),
+        ...createAuditMeta(),
+      };
+    };
+    const heavyLogs: WearLog[] = [
+      makeLog(0),
+      makeLog(1),
+      makeLog(3),
+      makeLog(5),
+      makeLog(7),
+      makeLog(10),
+      makeLog(12),
+    ];
+
+    const bestMatch = generateOutfitRecipes(
+      [topPaletteTee, altTee, pants, shoes],
+      profile,
+      heavyLogs,
+      [],
+      {
+        occasion: "friends",
+        dressMeMode: "best_match",
+        nowIso: now.toISOString(),
+      }
+    );
+    const fullCloset = generateOutfitRecipes(
+      [topPaletteTee, altTee, pants, shoes],
+      profile,
+      heavyLogs,
+      [],
+      {
+        occasion: "friends",
+        dressMeMode: "full_closet",
+        nowIso: now.toISOString(),
+      }
+    );
+
+    const bestTop = bestMatch.find((r) => r.outfit.base.id === topPaletteTee.id)!;
+    const bestAlt = bestMatch.find((r) => r.outfit.base.id === altTee.id)!;
+    const fullTop = fullCloset.find((r) => r.outfit.base.id === topPaletteTee.id)!;
+    const fullAlt = fullCloset.find((r) => r.outfit.base.id === altTee.id)!;
+
+    // Rotation gap between unworn alt and heavily worn top should be strictly larger in full_closet
+    expect(fullAlt.breakdown.rotation - fullTop.breakdown.rotation).toBeGreaterThan(
+      bestAlt.breakdown.rotation - bestTop.breakdown.rotation
+    );
+    expect(fullCloset[0].outfit.base.id).toBe(altTee.id);
+    expect(fullCloset[0].brief.rotationNote).toContain(altTee.name);
+  });
+
+  it("returns an MMR-diverse 12-item pool across distinct tops, bottoms, and jackets", () => {
+    const profile = makeDeepAutumnProfile("medium_high");
+    const bases = [
+      makeGarment({ name: "Cream Tee", slot: "base", templateId: "tshirt_default", hex: "#EFE7DA" }),
+      makeGarment({ name: "Ivory Shirt", slot: "base", templateId: "oxford_shirt", hex: "#F2ECE1" }),
+      makeGarment({ name: "Olive Tee", slot: "base", templateId: "tshirt_default", hex: "#525B40" }),
+      makeGarment({ name: "Rust Polo", slot: "base", templateId: "polo_default", hex: "#8D462F" }),
+    ];
+    const outers = [
+      makeGarment({ name: "Espresso Overshirt", slot: "outer", templateId: "overshirt_default", hex: "#3B2820" }),
+      makeGarment({ name: "Forest Jacket", slot: "outer", templateId: "overshirt_default", hex: "#284034" }),
+      makeGarment({ name: "Navy Jacket", slot: "outer", templateId: "overshirt_default", hex: "#1F2B3E" }),
+    ];
+    const bottoms = [
+      makeGarment({ name: "Charcoal Chinos", slot: "bottom", templateId: "chinos_default", hex: "#34373B" }),
+      makeGarment({ name: "Sand Chinos", slot: "bottom", templateId: "chinos_default", hex: "#C8B89E" }),
+      makeGarment({ name: "Espresso Trousers", slot: "bottom", templateId: "chinos_default", hex: "#3B2820" }),
+    ];
+    const shoes = [
+      makeGarment({ name: "Cream Sneakers", slot: "shoes", templateId: "minimal_sneakers", hex: "#EFE7DA" }),
+      makeGarment({ name: "Espresso Loafers", slot: "shoes", templateId: "penny_loafers", hex: "#3B2820" }),
+    ];
+
+    const pool = generateOutfitRecipes(
+      [...bases, ...outers, ...bottoms, ...shoes],
+      profile,
+      [],
+      [],
+      { occasion: "smart_casual", dressMeMode: "balanced", maxResults: 12 }
+    );
+
+    expect(pool).toHaveLength(12);
+    const distinctBases = new Set(pool.map((r) => r.outfit.base.id));
+    const distinctBottoms = new Set(pool.map((r) => r.outfit.bottom.id));
+    const distinctOuters = new Set(pool.map((r) => r.outfit.outer?.id ?? "none"));
+
+    expect(distinctBases.size).toBeGreaterThanOrEqual(3);
+    expect(distinctBottoms.size).toBeGreaterThanOrEqual(3);
+    expect(distinctOuters.size).toBeGreaterThanOrEqual(3);
   });
 });

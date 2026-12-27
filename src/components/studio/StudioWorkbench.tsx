@@ -14,6 +14,7 @@ import {
   Settings,
   ShoppingBag,
   Shuffle,
+  SlidersHorizontal,
   Sun,
   Trash2,
   Unlock,
@@ -42,7 +43,15 @@ import { AccountDataSection } from "./AccountDataSection";
 import { CalibrationCardSection } from "./CalibrationCardSection";
 import { ColorProfileSheet } from "./ColorProfileSheet";
 import { BuyCheckSheet } from "./BuyCheckSheet";
-import { RoomIntent, StylingOccasion } from "@/core/domain/colorProfile";
+import { DressMeMode, RoomIntent, StylingOccasion } from "@/core/domain/colorProfile";
+import { hexToCielab } from "@/core/color/colorSpace";
+import { useCloudSync } from "@/infrastructure/storage/remote/useCloudSync";
+
+const DRESS_ME_MODES: { id: DressMeMode; label: string }[] = [
+  { id: "best_match", label: "Best Match" },
+  { id: "balanced", label: "Balanced" },
+  { id: "full_closet", label: "Full Closet" },
+];
 
 const OCCASION_PILLS: { id: StylingOccasion; label: string }[] = [
   { id: "home", label: "Home" },
@@ -94,12 +103,14 @@ const SHADER_SLIDERS: {
 
 export const StudioWorkbench: React.FC = () => {
   const [hydrated, setHydrated] = useState(false);
+  useCloudSync(hydrated);
   const [showMoodPopover, setShowMoodPopover] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [showLabControls, setShowLabControls] = useState(false);
   const [showBreakdown, setShowBreakdown] = useState(false);
   const [showColorProfile, setShowColorProfile] = useState(false);
   const [showBuyCheck, setShowBuyCheck] = useState(false);
+  const [showStyleControls, setShowStyleControls] = useState(false);
   const [shuffleIdx, setShuffleIdx] = useState(0);
   const [addSheetProps, setAddSheetProps] = useState<{
     open: boolean;
@@ -163,12 +174,15 @@ export const StudioWorkbench: React.FC = () => {
     activeOrganization?.name ||
     APP_NAME;
   const colorProfile = useStudioStore((s) => s.colorProfile);
+  const wearLogs = useStudioStore((s) => s.wearLogs);
   const lockedSlots = useStudioStore((s) => s.lockedSlots);
   const activeOccasion = useStudioStore((s) => s.activeOccasion);
   const roomIntent = useStudioStore((s) => s.roomIntent);
+  const dressMeMode = useStudioStore((s) => s.dressMeMode);
   const lastRecipeCaption = useStudioStore((s) => s.lastRecipeCaption);
   const setActiveOccasion = useStudioStore((s) => s.setActiveOccasion);
   const setRoomIntent = useStudioStore((s) => s.setRoomIntent);
+  const setDressMeMode = useStudioStore((s) => s.setDressMeMode);
   const toggleLockSlot = useStudioStore((s) => s.toggleLockSlot);
   const dressMe = useStudioStore((s) => s.dressMe);
   const wearToday = useStudioStore((s) => s.wearToday);
@@ -207,6 +221,80 @@ export const StudioWorkbench: React.FC = () => {
   const activeLibItem = activeLibraryItemId
     ? library.find((i) => i.id === activeLibraryItemId) ?? null
     : null;
+
+  const hasActiveSuitPiece = useMemo(() => {
+    const outerDef = outfit.outer.enabled
+      ? getTemplateDef(outfit.outer.templateId)
+      : undefined;
+    const midDef = outfit.mid.enabled
+      ? getTemplateDef(outfit.mid.templateId)
+      : undefined;
+    const bottomDef = getTemplateDef(outfit.bottom.templateId);
+    return Boolean(outerDef?.suitSetId || midDef?.suitSetId || bottomDef?.suitSetId);
+  }, [
+    outfit.outer.enabled,
+    outfit.outer.templateId,
+    outfit.mid.enabled,
+    outfit.mid.templateId,
+    outfit.bottom.templateId,
+  ]);
+
+  const liveTelemetryCaption = useMemo(() => {
+    if (!colorProfile?.isEnabled) return null;
+    const baseL = hexToCielab(outfit.base.hex).L;
+    const compareL = outfit.outer.enabled
+      ? hexToCielab(outfit.outer.hex).L
+      : hexToCielab(outfit.bottom.hex).L;
+    const deltaL = Math.abs(compareL - baseL);
+    const contrastLabel =
+      deltaL >= 42
+        ? "High-Contrast"
+        : deltaL >= 20
+        ? "Balanced Contrast"
+        : "Low-Contrast";
+    const seasonLabel = colorProfile.seasonLabel ?? "";
+    const intentLabel =
+      ROOM_INTENT_PILLS.find((p) => p.id === roomIntent)?.label ?? "";
+    const occasionLabel =
+      OCCASION_PILLS.find((p) => p.id === activeOccasion)?.label ?? "";
+    const activeIds = [
+      outfit.outer.enabled ? outfit.outer.itemId : "",
+      outfit.mid.enabled ? outfit.mid.itemId : "",
+      outfit.base.itemId ?? "",
+      outfit.bottom.itemId ?? "",
+      outfit.shoes.itemId ?? "",
+    ].filter(Boolean);
+    const sig = activeIds.join("|");
+    const recentlyWorn =
+      sig.length > 0 &&
+      wearLogs.some((log) => {
+        const wornMs = Date.parse(log.wornOnDate);
+        if (!Number.isFinite(wornMs)) return false;
+        const daysAgo = (Date.now() - wornMs) / (1000 * 60 * 60 * 24);
+        return daysAgo <= 3 && log.garmentItemIds.join("|") === sig;
+      });
+    const parts = [contrastLabel];
+    if (seasonLabel) parts.push(seasonLabel);
+    if (intentLabel && roomIntent !== "auto") parts.push(intentLabel);
+    else if (occasionLabel) parts.push(occasionLabel);
+    parts.push(recentlyWorn ? "Recently Worn" : "Fresh Rotation");
+    return parts.join(" · ");
+  }, [
+    colorProfile,
+    outfit.base.hex,
+    outfit.base.itemId,
+    outfit.outer.enabled,
+    outfit.outer.hex,
+    outfit.outer.itemId,
+    outfit.mid.enabled,
+    outfit.mid.itemId,
+    outfit.bottom.hex,
+    outfit.bottom.itemId,
+    outfit.shoes.itemId,
+    roomIntent,
+    activeOccasion,
+    wearLogs,
+  ]);
 
   if (!hydrated) {
     return <div className="h-dvh w-full bg-[#F4F2EE]" />;
@@ -495,47 +583,14 @@ export const StudioWorkbench: React.FC = () => {
             {/* OUTFIT MODE CONTROLS */}
             {appTab === "outfit" && (
               <>
-                {/* Quiet Occasion Bar + Dress Me / Shuffle / Wear / Veto */}
+                {/* Compact Dress Me Bar + Collapsible Occasion / Intent / Mode */}
                 <div className="space-y-1.5 pb-1 border-b border-[#1A1918]/[0.06]">
-                  <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
-                    {OCCASION_PILLS.map((o) => (
-                      <button
-                        key={o.id}
-                        type="button"
-                        onClick={() => setActiveOccasion(o.id)}
-                        className={`shrink-0 px-2.5 py-1 rounded-full text-[10px] font-medium border transition ${
-                          activeOccasion === o.id
-                            ? "bg-[#1A1918] text-[#F4F2EE] border-[#1A1918]"
-                            : "border-[#1A1918]/12 text-[#6B665E] hover:text-[#1A1918]"
-                        }`}
-                      >
-                        {o.label}
-                      </button>
-                    ))}
-                  </div>
-                  <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
-                    {ROOM_INTENT_PILLS.map((intent) => (
-                      <button
-                        key={intent.id}
-                        type="button"
-                        onClick={() => setRoomIntent(intent.id)}
-                        className={`shrink-0 px-2 py-0.5 rounded-full text-[9px] font-medium border transition ${
-                          roomIntent === intent.id
-                            ? "bg-[#ECE8E1] border-[#1A1918]/35 text-[#1A1918]"
-                            : "border-[#1A1918]/10 text-[#6B665E] hover:text-[#1A1918]"
-                        }`}
-                      >
-                        {intent.label}
-                      </button>
-                    ))}
-                  </div>
                   <div className="flex items-center gap-1.5">
                     <button
                       type="button"
                       onClick={() => {
-                        const next = shuffleIdx + 1;
-                        setShuffleIdx(next);
-                        const caption = dressMe(next);
+                        const caption = dressMe(shuffleIdx);
+                        setShuffleIdx((prev) => prev + 1);
                         flashToast(
                           caption ? "Outfit updated" : "Add Top, Bottom & Shoes first"
                         );
@@ -544,6 +599,21 @@ export const StudioWorkbench: React.FC = () => {
                     >
                       <Shuffle className="w-3 h-3" />
                       Dress Me
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowStyleControls((v) => !v)}
+                      className={`inline-flex items-center gap-1 px-2 py-1 rounded-full border text-[10px] font-medium transition ${
+                        showStyleControls
+                          ? "bg-[#ECE8E1] border-[#1A1918]/35 text-[#1A1918]"
+                          : "border-[#1A1918]/15 text-[#6B665E] hover:text-[#1A1918]"
+                      }`}
+                    >
+                      <SlidersHorizontal className="w-3 h-3" />
+                      {OCCASION_PILLS.find((o) => o.id === activeOccasion)?.label}
+                      {roomIntent !== "auto"
+                        ? ` · ${ROOM_INTENT_PILLS.find((i) => i.id === roomIntent)?.label}`
+                        : ""}
                     </button>
                     <button
                       type="button"
@@ -574,7 +644,7 @@ export const StudioWorkbench: React.FC = () => {
                       }}
                       className="px-2 py-1 rounded-full border border-[#1A1918]/15 text-[10px] font-medium text-[#1A1918]"
                     >
-                      Wear Today
+                      Wear
                     </button>
                     <button
                       type="button"
@@ -588,9 +658,72 @@ export const StudioWorkbench: React.FC = () => {
                       <Ban className="w-3 h-3" />
                     </button>
                   </div>
-                  {colorProfile?.isEnabled && lastRecipeCaption && (
+
+                  {showStyleControls && (
+                    <div className="space-y-1.5 pt-1">
+                      <div className="flex items-center gap-1 overflow-x-auto no-scrollbar pr-3">
+                        {OCCASION_PILLS.map((o) => (
+                          <button
+                            key={o.id}
+                            type="button"
+                            onClick={() => {
+                              setActiveOccasion(o.id);
+                              setShuffleIdx(0);
+                            }}
+                            className={`shrink-0 px-2.5 py-1 rounded-full text-[10px] font-medium border transition ${
+                              activeOccasion === o.id
+                                ? "bg-[#1A1918] text-[#F4F2EE] border-[#1A1918]"
+                                : "border-[#1A1918]/12 text-[#6B665E] hover:text-[#1A1918]"
+                            }`}
+                          >
+                            {o.label}
+                          </button>
+                        ))}
+                      </div>
+                      <div className="flex items-center gap-1 overflow-x-auto no-scrollbar pr-3">
+                        {ROOM_INTENT_PILLS.map((intent) => (
+                          <button
+                            key={intent.id}
+                            type="button"
+                            onClick={() => {
+                              setRoomIntent(intent.id);
+                              setShuffleIdx(0);
+                            }}
+                            className={`shrink-0 px-2 py-0.5 rounded-full text-[9px] font-medium border transition ${
+                              roomIntent === intent.id
+                                ? "bg-[#ECE8E1] border-[#1A1918]/35 text-[#1A1918]"
+                                : "border-[#1A1918]/10 text-[#6B665E] hover:text-[#1A1918]"
+                            }`}
+                          >
+                            {intent.label}
+                          </button>
+                        ))}
+                      </div>
+                      <div className="flex items-center gap-1 p-0.5 rounded-full bg-[#ECE8E1] border border-[#1A1918]/[0.08]">
+                        {DRESS_ME_MODES.map((m) => (
+                          <button
+                            key={m.id}
+                            type="button"
+                            onClick={() => {
+                              setDressMeMode(m.id);
+                              setShuffleIdx(0);
+                            }}
+                            className={`flex-1 py-1 rounded-full text-[9px] font-medium transition ${
+                              dressMeMode === m.id
+                                ? "bg-[#1A1918] text-[#F4F2EE]"
+                                : "text-[#6B665E] hover:text-[#1A1918]"
+                            }`}
+                          >
+                            {m.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {liveTelemetryCaption && (
                     <div className="text-[10px] text-[#6B665E] truncate">
-                      {lastRecipeCaption}
+                      {liveTelemetryCaption}
                     </div>
                   )}
                 </div>
@@ -699,8 +832,8 @@ export const StudioWorkbench: React.FC = () => {
                   })}
                 </div>
 
-                {/* Suit Actions (when a suit piece is active) */}
-                {activeDef?.suitSetId && (
+                {/* Suit Actions (only when a blazer, waistcoat, or suit trouser is active) */}
+                {hasActiveSuitPiece && (
                   <div className="grid grid-cols-2 gap-1.5">
                     <button
                       type="button"

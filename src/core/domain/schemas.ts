@@ -103,6 +103,13 @@ export type HardwareMetal = z.infer<typeof HardwareMetalSchema>;
 export const GarmentConditionSchema = z.enum(["pristine", "good", "worn"]);
 export type GarmentCondition = z.infer<typeof GarmentConditionSchema>;
 
+export const StylingPreferenceSchema = z.enum([
+  "auto",
+  "solo_ok",
+  "prefer_jacket",
+]);
+export type StylingPreference = z.infer<typeof StylingPreferenceSchema>;
+
 // --- Audit / Sync Metadata (present on all mutable domain records) ---
 
 export const AuditMetaSchema = z.object({
@@ -185,6 +192,7 @@ export const GarmentItemSchema = z
     collarType: CollarTypeSchema.optional(),
     hardwareMetal: HardwareMetalSchema.optional(),
     condition: GarmentConditionSchema.optional(),
+    stylingPreference: StylingPreferenceSchema.optional(),
   })
   .merge(AuditMetaSchema);
 export type GarmentItem = z.infer<typeof GarmentItemSchema>;

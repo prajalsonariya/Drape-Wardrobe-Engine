@@ -5,6 +5,8 @@ import {
   linearRgbToOklab,
   oklabToOklch,
 } from "@/core/color/colorSpace";
+import { ColorProfileV2 } from "@/core/domain/colorProfile";
+import { GarmentItem } from "@/core/domain/schemas";
 import { KnowledgeRule, OutfitEvaluationContext } from "./types";
 import { ROOM_INTENT_VECTORS } from "./contextPsychology.kb";
 import { getPersonaSpec } from "./wearerAndPersonas.kb";
@@ -46,6 +48,30 @@ function minDeltaE00(hex: string, swatches: { hex: string }[]): number {
   return best;
 }
 
+export function isInPaletteAnchor(
+  hex: string,
+  profile: ColorProfileV2
+): boolean {
+  const good = [
+    ...profile.palette.coreNeutrals,
+    ...profile.palette.lightBases,
+    ...profile.palette.powerAccents,
+  ];
+  const goodDist = minDeltaE00(hex, good);
+  const avoidDist = minDeltaE00(hex, profile.palette.hardAvoids);
+  return goodDist <= 14 && !(avoidDist <= 8.5 && avoidDist < goodDist);
+}
+
+export function isPersonalSoloAllowed(
+  piece: GarmentItem,
+  profile: ColorProfileV2
+): boolean {
+  return (
+    piece.stylingPreference === "solo_ok" ||
+    Boolean(profile.overrideNotes?.forceAllowIds?.includes(piece.id))
+  );
+}
+
 export function getFaceFramePieces(ctx: OutfitEvaluationContext) {
   return [
     ...(ctx.outer ? [ctx.outer] : []),
@@ -69,47 +95,127 @@ export const COLOR_OPTICS_RULES: KnowledgeRule<OutfitEvaluationContext>[] = [
         return null;
       }
 
+      const mode = ctx.dressMeMode ?? "balanced";
       const good = [
         ...profile.palette.coreNeutrals,
         ...profile.palette.lightBases,
         ...profile.palette.powerAccents,
       ];
+      const outerIsAnchor = Boolean(
+        ctx.outer && isInPaletteAnchor(ctx.outer.hex, profile)
+      );
       const facePieces = getFaceFramePieces(ctx);
       let penalty = 0;
       let flaggedName: string | null = null;
       let flaggedHardAvoid = false;
+      let jacketRescued = false;
+
+      const hardScale =
+        mode === "best_match" ? 1.0 : mode === "balanced" ? 0.8 : 0.4;
+      const softScale =
+        mode === "best_match" ? 1.0 : mode === "balanced" ? 0.65 : 0.4;
 
       for (const piece of facePieces) {
+        const isBase = piece.id === ctx.base.id;
+        if (isBase && isPersonalSoloAllowed(piece, profile)) {
+          continue;
+        }
+
         const lch = getOklch(piece.hex);
         const goodDist = minDeltaE00(piece.hex, good);
         const avoidDist = minDeltaE00(piece.hex, profile.palette.hardAvoids);
-        // Low-chroma neutral guard: minimal induction
-        if (avoidDist <= 8.5 && avoidDist < goodDist) {
+        const isAvoid = avoidDist <= 8.5 && avoidDist < goodDist;
+        const isJetBlack =
+          profile.axes.temperature > 0.2 && lch.L < 0.22 && lch.C < 0.025;
+
+        if (!isAvoid && !isJetBlack) continue;
+
+        if (isBase && ctx.outer && outerIsAnchor) {
+          jacketRescued = true;
+          continue;
+        }
+
+        if (isAvoid) {
           flaggedHardAvoid = true;
           flaggedName = piece.name;
           // Plain/zero-print garments amplify induction via gamut expansion (OPT-05)
           const patternBoost = (piece.pattern ?? "plain") === "plain" ? 1.15 : 1.0;
-          penalty -= Math.round(18 * patternBoost);
-        } else if (
-          profile.axes.temperature > 0.2 &&
-          lch.L < 0.22 &&
-          lch.C < 0.025
-        ) {
-          // Harsh jet black near a warm/deep-autumn face
+          penalty -= Math.round(18 * patternBoost * hardScale);
+        } else if (isJetBlack) {
           flaggedName = flaggedName ?? piece.name;
-          penalty -= 8;
+          penalty -= Math.round(8 * softScale);
         }
       }
 
-      if (penalty === 0) return null;
+      if (jacketRescued && penalty === 0 && ctx.outer) {
+        return {
+          ruleId: "OPT-01",
+          evidenceTier: "physics",
+          domain: "colorOptics",
+          precedence: 3,
+          deltaScore: 4,
+          alertCode: "JACKET_RESCUE",
+          severity: "info",
+          message: `${ctx.outer.name} frames the neckline and shoulders in your palette, balancing ${ctx.base.name} underneath.`,
+          caveat: this.caveat,
+        };
+      }
+
+      if (penalty === 0) {
+        if (ctx.base.stylingPreference === "prefer_jacket") {
+          if (ctx.outer) {
+            return {
+              ruleId: "OPT-01",
+              evidenceTier: "physics",
+              domain: "colorOptics",
+              precedence: 3,
+              deltaScore: 6,
+              alertCode: "JACKET_RESCUE",
+              severity: "info",
+              message: `${ctx.outer.name} frames the neckline and shoulders in your palette, balancing ${ctx.base.name} underneath.`,
+              caveat: this.caveat,
+            };
+          }
+          if (profile.occasionRules[ctx.occasion]?.outerwear !== "none") {
+            return {
+              ruleId: "OPT-01",
+              evidenceTier: "physics",
+              domain: "colorOptics",
+              precedence: 3,
+              deltaScore: -10,
+              severity: "info",
+              message: `You prefer wearing ${ctx.base.name} layered with a jacket.`,
+              caveat: this.caveat,
+            };
+          }
+        }
+        return null;
+      }
+
+      let totalDelta = Math.max(-25, penalty);
+      if (ctx.base.stylingPreference === "prefer_jacket") {
+        if (ctx.outer) {
+          totalDelta += 6;
+        } else if (profile.occasionRules[ctx.occasion]?.outerwear !== "none") {
+          totalDelta = Math.max(-25, totalDelta - 10);
+        }
+      }
+
+      const severity =
+        mode === "full_closet"
+          ? "watchout"
+          : flaggedHardAvoid
+          ? "hard"
+          : "watchout";
+
       return {
         ruleId: "OPT-01",
         evidenceTier: "physics",
         domain: "colorOptics",
         precedence: 3,
-        deltaScore: Math.max(-25, penalty),
+        deltaScore: totalDelta,
         alertCode: flaggedHardAvoid ? "FACE_FRAME_AVOID" : "FACE_FRAME_JET_BLACK",
-        severity: flaggedHardAvoid ? "hard" : "watchout",
+        severity,
         message: flaggedHardAvoid
           ? `${flaggedName} sits close to an avoided shade inside the face-frame zone (≤15°), which amplifies chromatic shift under your jawline.`
           : `${flaggedName} is very dark near the face; softer espresso, charcoal, or deep navy typically avoids a harsh chin-line jump.`,
@@ -159,7 +265,16 @@ export const COLOR_OPTICS_RULES: KnowledgeRule<OutfitEvaluationContext>[] = [
     evaluate(ctx) {
       const profile = ctx.colorProfile;
       if (!profile || !profile.isEnabled || !profile.oliveFlag) return null;
+      const outerIsAnchor = Boolean(
+        ctx.outer && isInPaletteAnchor(ctx.outer.hex, profile)
+      );
       for (const piece of getFaceFramePieces(ctx)) {
+        if (
+          piece.id === ctx.base.id &&
+          (isPersonalSoloAllowed(piece, profile) || outerIsAnchor)
+        ) {
+          continue;
+        }
         const lab = hexToCielab(piece.hex);
         const lch = getOklch(piece.hex);
         if (lab.L > 78 && lch.H >= 210 && lch.H <= 300) {
@@ -246,6 +361,16 @@ export const COLOR_OPTICS_RULES: KnowledgeRule<OutfitEvaluationContext>[] = [
     evaluate(ctx) {
       const profile = ctx.colorProfile;
       if (!profile || !profile.isEnabled) return null;
+      const mode = ctx.dressMeMode ?? "balanced";
+      const modePenalty =
+        mode === "best_match" ? -4 : mode === "balanced" ? -2 : 0;
+      if (modePenalty === 0) return null;
+      if (
+        isPersonalSoloAllowed(ctx.base, profile) ||
+        (ctx.outer && isInPaletteAnchor(ctx.outer.hex, profile))
+      ) {
+        return null;
+      }
       const basePattern = ctx.base.pattern ?? "plain";
       if (basePattern !== "plain") return null;
       const good = [
@@ -260,7 +385,7 @@ export const COLOR_OPTICS_RULES: KnowledgeRule<OutfitEvaluationContext>[] = [
           evidenceTier: "physics",
           domain: "colorOptics",
           precedence: 3,
-          deltaScore: -4,
+          deltaScore: modePenalty,
           severity: "info",
           message:
             "Solid plain base sits near the edge of your palette, where uniform surrounds amplify subtle undertone shifts.",

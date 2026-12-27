@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useMemo, useRef, useState } from "react";
-import { Pencil, Plus, Trash2, X } from "lucide-react";
+import { Pencil, Plus, Shuffle, Trash2, X } from "lucide-react";
 import {
   DEFAULT_STUDIO_ASSETS,
   ItemOwnership,
@@ -32,6 +32,7 @@ interface LibraryViewProps {
 export const LibraryView: React.FC<LibraryViewProps> = ({ onOpenAdd }) => {
   const library = useStudioStore((s) => s.library);
   const openLibraryItemInSolo = useStudioStore((s) => s.openLibraryItemInSolo);
+  const styleLibraryItem = useStudioStore((s) => s.styleLibraryItem);
   const deleteLibraryItem = useStudioStore((s) => s.deleteLibraryItem);
 
   const [categoryFilter, setCategoryFilter] = useState<
@@ -137,26 +138,29 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ onOpenAdd }) => {
       {/* Filter Header */}
       <div className="px-4 lg:px-8 pt-3 pb-2 space-y-2.5 border-b border-[#1A1918]/[0.07] shrink-0">
         <div className="flex items-center justify-between gap-2 max-w-4xl mx-auto w-full">
-          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-            {FILTER_TABS.map((f) => {
-              const count = countFor(f.id);
-              const active = categoryFilter === f.id;
-              return (
-                <button
-                  key={f.id}
-                  type="button"
-                  onClick={() => setCategoryFilter(f.id)}
-                  className={`px-3 py-1.5 rounded-full text-[11px] font-medium whitespace-nowrap border transition ${
-                    active
-                      ? "bg-[#1A1918] text-[#F4F2EE] border-[#1A1918]"
-                      : "bg-transparent text-[#6B665E] border-[#1A1918]/12 hover:text-[#1A1918]"
-                  }`}
-                >
-                  {f.label}{" "}
-                  {count > 0 && <span className="opacity-65 ml-0.5">{count}</span>}
-                </button>
-              );
-            })}
+          <div className="relative flex-1 min-w-0">
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pr-4">
+              {FILTER_TABS.map((f) => {
+                const count = countFor(f.id);
+                const active = categoryFilter === f.id;
+                return (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setCategoryFilter(f.id)}
+                    className={`px-3 py-1.5 rounded-full text-[11px] font-medium whitespace-nowrap border transition ${
+                      active
+                        ? "bg-[#1A1918] text-[#F4F2EE] border-[#1A1918]"
+                        : "bg-transparent text-[#6B665E] border-[#1A1918]/12 hover:text-[#1A1918]"
+                    }`}
+                  >
+                    {f.label}{" "}
+                    {count > 0 && <span className="opacity-65 ml-0.5">{count}</span>}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="pointer-events-none absolute inset-y-0 right-0 w-6 bg-gradient-to-l from-[#F4F2EE] to-transparent" />
           </div>
 
           <button
@@ -309,6 +313,22 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ onOpenAdd }) => {
                 <X className="w-4 h-4" />
               </button>
             </div>
+
+            {holdItem.status === "owned" && (
+              <button
+                type="button"
+                onClick={() => {
+                  const target = holdItem;
+                  setHoldItem(null);
+                  setConfirmHoldDelete(false);
+                  styleLibraryItem(target.id);
+                }}
+                className="w-full inline-flex items-center justify-center gap-2 py-2.5 rounded-xl bg-[#ECE8E1] border border-[#1A1918]/12 text-[#1A1918] text-xs font-semibold"
+              >
+                <Shuffle className="w-3.5 h-3.5" />
+                Style this piece
+              </button>
+            )}
 
             <button
               type="button"

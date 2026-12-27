@@ -36,7 +36,8 @@ export const BANNED_MYTH_PHRASES = [
 export function composeStylistBrief(
   ctx: OutfitEvaluationContext,
   evaluations: RuleEvaluation[],
-  contrastLabel: string
+  contrastLabel: string,
+  rotationNote?: string
 ): StylistBrief {
   const profile = ctx.colorProfile?.isEnabled ? ctx.colorProfile : null;
   const intent = ROOM_INTENT_VECTORS[ctx.roomIntent];
@@ -47,12 +48,19 @@ export function composeStylistBrief(
   if (ctx.roomIntent !== "auto") headlineParts.push(intent.label);
   const headline = headlineParts.join(" · ");
 
-  const opticalHit = evaluations.find(
+  const severeOpticalHit = evaluations.find(
     (e) =>
       e.domain === "colorOptics" &&
       e.message &&
-      (e.severity === "watchout" || e.severity === "hard" || e.ruleId === "OPT-04")
+      (e.severity === "watchout" || e.severity === "hard")
   );
+  const jacketRescueHit = evaluations.find(
+    (e) => e.alertCode === "JACKET_RESCUE" && e.message
+  );
+  const fallbackOpticalHit = evaluations.find(
+    (e) => e.domain === "colorOptics" && e.message && e.ruleId === "OPT-04"
+  );
+  const opticalHit = severeOpticalHit ?? jacketRescueHit ?? fallbackOpticalHit;
   const opticalPhysicsNote = profile
     ? opticalHit?.message ??
       `Face-frame colors sit inside your ${profile.seasonLabel} envelope to keep simultaneous contrast balanced under natural light.`
@@ -76,5 +84,6 @@ export function composeStylistBrief(
     opticalPhysicsNote,
     metalsAndFinishTip: getMetalsAndFinishTip(profile, ctx),
     antiPsychologyAlerts,
+    rotationNote,
   };
 }

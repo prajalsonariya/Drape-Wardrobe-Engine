@@ -7,6 +7,7 @@ import {
   LibraryItem,
   useStudioStore,
 } from "@/store/useStudioStore";
+import { StylingPreference } from "@/core/domain/schemas";
 import { getTemplateDef } from "@/types/templates";
 import { LiveTemplatePreview } from "./LiveTemplatePreview";
 import { LightColorPicker2D } from "./LightColorPicker2D";
@@ -29,6 +30,9 @@ export const EditPieceModal: React.FC<EditPieceModalProps> = ({
   const [name, setName] = useState(item.name);
   const [hex, setHex] = useState(item.hex.toUpperCase());
   const [status, setStatus] = useState<ItemOwnership>(item.status);
+  const [stylingPreference, setStylingPreference] = useState<StylingPreference>(
+    item.stylingPreference ?? "auto"
+  );
   const [price, setPrice] = useState(item.price !== undefined ? String(item.price) : "");
   const [notes, setNotes] = useState(item.notes ?? "");
 
@@ -50,6 +54,10 @@ export const EditPieceModal: React.FC<EditPieceModalProps> = ({
       name: name.trim() || item.name,
       hex: cleanHex,
       status,
+      stylingPreference:
+        item.slot === "base" || item.slot === "mid"
+          ? stylingPreference
+          : item.stylingPreference,
       price:
         parsedPrice !== undefined && Number.isFinite(parsedPrice) && parsedPrice >= 0
           ? parsedPrice
@@ -189,6 +197,36 @@ export const EditPieceModal: React.FC<EditPieceModalProps> = ({
                 />
               </label>
             </div>
+
+            {(item.slot === "base" || item.slot === "mid") && (
+              <div className="space-y-1">
+                <span className="text-[10px] font-semibold uppercase tracking-[0.12em] text-[#6B665E]">
+                  Wearing Style
+                </span>
+                <div className="grid grid-cols-3 p-0.5 rounded-xl bg-[#ECE8E1] border border-[#1A1918]/[0.08]">
+                  {(
+                    [
+                      { id: "auto", label: "Auto" },
+                      { id: "solo_ok", label: "Looks good solo" },
+                      { id: "prefer_jacket", label: "Pair with jacket" },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setStylingPreference(opt.id)}
+                      className={`py-1.5 px-1 rounded-lg text-[10px] font-medium transition ${
+                        stylingPreference === opt.id
+                          ? "bg-[#1A1918] text-[#F4F2EE]"
+                          : "text-[#6B665E]"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
 
             <label className="block space-y-1">
               <span className="text-[10px] font-semibold uppercase tracking-[0.12em] text-[#6B665E]">

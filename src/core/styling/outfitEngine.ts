@@ -1,6 +1,7 @@
 import { GarmentItem, WearLog } from "@/core/domain/schemas";
 import {
   ColorProfileV2,
+  DressMeMode,
   PersonaArchetypeId,
   RoomIntent,
   StylingOccasion,
@@ -18,7 +19,11 @@ import {
   RuleEvaluation,
   StylistBrief,
 } from "@/core/knowledge/types";
-import { COLOR_OPTICS_RULES } from "@/core/knowledge/colorOptics.kb";
+import {
+  COLOR_OPTICS_RULES,
+  isInPaletteAnchor,
+  isPersonalSoloAllowed,
+} from "@/core/knowledge/colorOptics.kb";
 import { SURFACE_AND_METALS_RULES } from "@/core/knowledge/surfaceAndMetals.kb";
 import {
   CONTEXT_PSYCHOLOGY_RULES,
@@ -81,6 +86,14 @@ export interface OutfitRecipeRequest {
   forceSuit?: boolean;
   allowBrokenSuit?: boolean;
   nowIso?: string;
+  dressMeMode?: DressMeMode;
+  savedOutfits?: Array<{
+    baseItemId: string | null;
+    outerItemId: string | null;
+    bottomItemId: string | null;
+    shoesItemId: string | null;
+  }>;
+  maxResults?: number;
 }
 
 const ALL_KNOWLEDGE_RULES = [
@@ -170,84 +183,234 @@ function scoreBaseContrast(
   return { score: Math.round(score * 10) / 10, label };
 }
 
-function scoreBaseFaceFrame(
-  pieces: GarmentItem[],
-  profile: ColorProfileV2 | null
-): { score: number; hasHardAvoid: boolean } {
-  if (!profile || !profile.isEnabled) {
-    return { score: 22, hasHardAvoid: false };
-  }
-
-  let hasHardAvoid = false;
+function scorePieceFaceFrameFit(
+  p: GarmentItem,
+  profile: ColorProfileV2,
+  mode: DressMeMode
+): { fit: number; isHardAvoid: boolean } {
   const goodSwatches = [
     ...profile.palette.coreNeutrals,
     ...profile.palette.lightBases,
     ...profile.palette.powerAccents,
   ];
-
-  let total = 0;
-  for (const p of pieces) {
-    const goodDist = minDeltaE00(p.hex, goodSwatches);
-    const avoidDist = minDeltaE00(p.hex, profile.palette.hardAvoids);
-    if (avoidDist <= 8.5 && avoidDist < goodDist) {
-      hasHardAvoid = true;
-      total += 0.1;
-      continue;
-    }
-
-    const lch = getOklch(p.hex);
-    const [minL, maxL] = profile.axes.valueRange;
-    const [minC, maxC] = profile.axes.chromaRange;
-    let pieceFit = goodDist <= 10 ? 1 : goodDist <= 18 ? 0.78 : 0.55;
-    if (lch.L < minL - 0.06 || lch.L > maxL + 0.06) pieceFit -= 0.15;
-    if (lch.C < minC - 0.02 || lch.C > maxC + 0.05) pieceFit -= 0.12;
-    total += Math.max(0.1, Math.min(1, pieceFit));
+  const goodDist = minDeltaE00(p.hex, goodSwatches);
+  const avoidDist = minDeltaE00(p.hex, profile.palette.hardAvoids);
+  if (avoidDist <= 8.5 && avoidDist < goodDist) {
+    return { fit: 0.1, isHardAvoid: true };
   }
 
-  const avg = pieces.length > 0 ? total / pieces.length : 0.7;
+  const softenFactor =
+    mode === "best_match" ? 1.0 : mode === "balanced" ? 0.6 : 0.3;
+  const lch = getOklch(p.hex);
+  const [minL, maxL] = profile.axes.valueRange;
+  const [minC, maxC] = profile.axes.chromaRange;
+  let pieceFit = goodDist <= 10 ? 1 : goodDist <= 18 ? 0.78 : 0.55;
+  if (lch.L < minL - 0.06 || lch.L > maxL + 0.06) {
+    pieceFit -= 0.15 * softenFactor;
+  }
+  if (lch.C < minC - 0.02 || lch.C > maxC + 0.05) {
+    pieceFit -= 0.12 * softenFactor;
+  }
+  return { fit: Math.max(0.1, Math.min(1, pieceFit)), isHardAvoid: false };
+}
+
+function scoreBaseFaceFrame(
+  outer: GarmentItem | null,
+  base: GarmentItem,
+  profile: ColorProfileV2 | null,
+  mode: DressMeMode
+): { score: number; hasHardAvoid: boolean; jacketRescued: boolean } {
+  if (!profile || !profile.isEnabled) {
+    return { score: 22, hasHardAvoid: false, jacketRescued: false };
+  }
+
+  const baseSoloAllowed = isPersonalSoloAllowed(base, profile);
+  const baseEval = baseSoloAllowed
+    ? { fit: 0.95, isHardAvoid: false }
+    : scorePieceFaceFrameFit(base, profile, mode);
+
+  if (!outer) {
+    const hasHardAvoid = baseEval.isHardAvoid;
+    return {
+      score: Math.round((hasHardAvoid ? baseEval.fit * 8 : baseEval.fit * 30) * 10) / 10,
+      hasHardAvoid,
+      jacketRescued: false,
+    };
+  }
+
+  const outerEval = scorePieceFaceFrameFit(outer, profile, mode);
+  const outerIsAnchor = isInPaletteAnchor(outer.hex, profile);
+  const jacketRescued = outerIsAnchor && baseEval.isHardAvoid;
+
+  const avg = outerIsAnchor
+    ? outerEval.fit * 0.7 + baseEval.fit * 0.3
+    : (outerEval.fit + baseEval.fit) / 2;
+
+  const hasHardAvoid = outerEval.isHardAvoid || (baseEval.isHardAvoid && !outerIsAnchor);
+
   return {
     score: Math.round((hasHardAvoid ? avg * 8 : avg * 30) * 10) / 10,
     hasHardAvoid,
+    jacketRescued,
   };
+}
+
+function computeMedian(values: number[]): number {
+  if (values.length === 0) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 0
+    ? (sorted[mid - 1] + sorted[mid]) / 2
+    : sorted[mid];
 }
 
 function scoreBaseRotation(
   c: OutfitCandidate,
   wearLogs: WearLog[],
-  nowMs: number
-): { score: number; freshnessLabel: string } {
-  const ids = [
-    c.base.id,
-    c.bottom.id,
-    c.shoes.id,
-    ...(c.outer ? [c.outer.id] : []),
-    ...(c.mid ? [c.mid.id] : []),
-  ];
-
-  let worn48h = 0;
-  let totalWears = 0;
+  allOwned: GarmentItem[],
+  savedOutfits: OutfitRecipeRequest["savedOutfits"],
+  nowMs: number,
+  mode: DressMeMode
+): { score: number; freshnessLabel: string; rotationNote?: string } {
+  const maxBudget =
+    mode === "best_match" ? 10 : mode === "balanced" ? 22 : 32;
   const cutoffMs = nowMs - 48 * 60 * 60 * 1000;
+
+  const totalById = new Map<string, number>();
+  const recent48ById = new Map<string, number>();
 
   for (const log of wearLogs) {
     if (log.deletedAt !== null) continue;
     const logMs = Date.parse(log.wornOnDate);
-    for (const id of ids) {
-      if (log.garmentItemIds.includes(id)) {
-        totalWears += 1;
-        if (!Number.isNaN(logMs) && logMs >= cutoffMs) worn48h += 1;
+    const isRecent = !Number.isNaN(logMs) && logMs >= cutoffMs;
+    for (const id of log.garmentItemIds) {
+      totalById.set(id, (totalById.get(id) ?? 0) + 1);
+      if (isRecent) {
+        recent48ById.set(id, (recent48ById.get(id) ?? 0) + 1);
       }
     }
   }
 
-  let score = 10 - worn48h * 4 - Math.min(4, totalWears * 0.4);
-  score = Math.max(0, Math.min(10, Math.round(score * 10) / 10));
+  const slotMedians: Record<string, number> = {};
+  for (const slot of ["outer", "mid", "base", "tie", "bottom", "shoes"] as const) {
+    const slotCounts = allOwned
+      .filter((g) => g.slot === slot)
+      .map((g) => totalById.get(g.id) ?? 0);
+    slotMedians[slot] = computeMedian(slotCounts);
+  }
+
+  const activePieces: GarmentItem[] = [
+    c.base,
+    c.bottom,
+    c.shoes,
+    ...(c.outer ? [c.outer] : []),
+    ...(c.mid ? [c.mid] : []),
+  ];
+
+  let totalWears = 0;
+  let worn48h = 0;
+  let unwornNames: string[] = [];
+  let belowMedianCount = 0;
+  let overWornPenalty = 0;
+
+  for (const piece of activePieces) {
+    const wears = totalById.get(piece.id) ?? 0;
+    const r48 = recent48ById.get(piece.id) ?? 0;
+    const median = slotMedians[piece.slot] ?? 0;
+    totalWears += wears;
+    worn48h += r48;
+    if (wears === 0) {
+      unwornNames.push(piece.name);
+    } else if (wears < median) {
+      belowMedianCount += 1;
+    } else if (wears > median + 2) {
+      overWornPenalty += wears - (median + 2);
+    }
+  }
+
+  // Implicit affinity bonus from saved outfits & non-recent worn favorites (capped at +4)
+  let affinity = 0;
+  if (savedOutfits && savedOutfits.length > 0) {
+    const activeIdSet = new Set(activePieces.map((p) => p.id));
+    let exactPairBonus = false;
+    const matchedIds = new Set<string>();
+    for (const saved of savedOutfits) {
+      if (
+        (saved.baseItemId === c.base.id && saved.outerItemId === (c.outer?.id ?? null) && c.outer !== null) ||
+        (saved.baseItemId === c.base.id && saved.bottomItemId === c.bottom.id)
+      ) {
+        exactPairBonus = true;
+      }
+      for (const sid of [
+        saved.baseItemId,
+        saved.outerItemId,
+        saved.bottomItemId,
+        saved.shoesItemId,
+      ]) {
+        if (sid && activeIdSet.has(sid)) matchedIds.add(sid);
+      }
+    }
+    affinity += matchedIds.size * 1.5;
+    if (exactPairBonus) affinity += 2.5;
+  }
+  const hasRestedFavorite = activePieces.some(
+    (p) => (totalById.get(p.id) ?? 0) > 0 && (recent48ById.get(p.id) ?? 0) === 0
+  );
+  if (hasRestedFavorite) affinity += 1;
+  affinity = Math.min(4, affinity);
+
+  let rawScore: number;
+  if (mode === "best_match") {
+    rawScore =
+      10 -
+      worn48h * 4 -
+      Math.min(4, totalWears * 0.4) +
+      Math.min(1.5, unwornNames.length * 0.5) +
+      Math.min(1.5, affinity * 0.35);
+  } else {
+    const baseRatio = maxBudget * 0.52;
+    const unwornBoost = Math.min(
+      maxBudget * 0.35,
+      unwornNames.length * (mode === "full_closet" ? 4.2 : 2.8)
+    );
+    const belowMedianBoost = Math.min(
+      maxBudget * 0.18,
+      belowMedianCount * (mode === "full_closet" ? 2.4 : 1.6)
+    );
+    const overWornDrag = Math.min(
+      maxBudget * 0.42,
+      overWornPenalty * (mode === "full_closet" ? 2.4 : 1.6) + totalWears * 0.45
+    );
+    const cooldownDrag = worn48h * (mode === "full_closet" ? 5.5 : 4.5);
+    rawScore =
+      baseRatio +
+      unwornBoost +
+      belowMedianBoost +
+      affinity -
+      overWornDrag -
+      cooldownDrag;
+  }
+
+  const score = Math.max(0, Math.min(maxBudget, Math.round(rawScore * 10) / 10));
+
   const freshnessLabel =
     worn48h > 0
       ? "Recently Worn"
+      : unwornNames.length > 0 && totalWears < activePieces.length
+      ? "Unworn Pick"
       : totalWears === 0
       ? "Fresh Rotation"
       : "Balanced Rotation";
-  return { score, freshnessLabel };
+
+  let rotationNote: string | undefined;
+  if (unwornNames.length > 0) {
+    const featured = unwornNames.slice(0, 2).join(" & ");
+    rotationNote = `Rotates in unworn ${featured} for fresher closet balance.`;
+  } else if (belowMedianCount > 0) {
+    rotationNote = "Brings under-worn pieces forward in your rotation.";
+  }
+
+  return { score, freshnessLabel, rotationNote };
 }
 
 function scoreBaseHarmony(c: OutfitCandidate): number {
@@ -314,6 +477,8 @@ export function generateOutfitRecipes(
   const locked = request.lockedSlots ?? {};
   const nowMs = request.nowIso ? Date.parse(request.nowIso) : Date.now();
   const roomIntent: RoomIntent = request.roomIntent ?? "auto";
+  const dressMeMode: DressMeMode = request.dressMeMode ?? "balanced";
+  const maxResults = request.maxResults ?? 12;
 
   const effectiveProfile: ColorProfileV2 | null =
     colorProfile && request.personaOverride
@@ -390,6 +555,8 @@ export function generateOutfitRecipes(
             redSneakersMode: Boolean(request.redSneakersMode),
             allowBrokenSuit: Boolean(request.allowBrokenSuit),
             isDaytime: request.isDaytime ?? request.occasion !== "evening",
+            dressMeMode,
+            savedOutfits: request.savedOutfits,
           };
 
           const evaluations: RuleEvaluation[] = [];
@@ -402,8 +569,7 @@ export function generateOutfitRecipes(
             }
           }
 
-          const nearFace = outer ? [outer, base] : [base];
-          const ff = scoreBaseFaceFrame(nearFace, effectiveProfile);
+          const ff = scoreBaseFaceFrame(outer, base, effectiveProfile, dressMeMode);
           const ct = scoreBaseContrast(
             candidate,
             effectiveProfile,
@@ -417,7 +583,37 @@ export function generateOutfitRecipes(
             effectiveProfile,
             roomIntent
           );
-          const rt = scoreBaseRotation(candidate, wearLogs, nowMs);
+          const rt = scoreBaseRotation(
+            candidate,
+            wearLogs,
+            owned,
+            request.savedOutfits,
+            nowMs,
+            dressMeMode
+          );
+
+          // Semi-Light Solo Combo Compensation
+          let comboRecovery = 0;
+          if (!outer && dressMeMode !== "best_match") {
+            const baseLch = getOklch(base.hex);
+            const torsoDeltaL = Math.abs(
+              hexToCielab(bottom.hex).L - hexToCielab(base.hex).L
+            );
+            const bottomBalanced =
+              isNeutralHex(bottom.hex) ||
+              (effectiveProfile?.isEnabled
+                ? isInPaletteAnchor(bottom.hex, effectiveProfile)
+                : false);
+            if (
+              baseLch.L >= 0.55 &&
+              baseLch.C <= 0.11 &&
+              torsoDeltaL >= 24 &&
+              hm >= 17 &&
+              bottomBalanced
+            ) {
+              comboRecovery = dressMeMode === "balanced" ? 5 : 7;
+            }
+          }
 
           const hasMuddyClash = evaluations.some(
             (e) => e.alertCode === "UNCANNY_NEAR_MATCH"
@@ -427,10 +623,21 @@ export function generateOutfitRecipes(
             evaluations.some((e) => e.alertCode === "FACE_FRAME_AVOID");
 
           const rawTotal =
-            ff.score + ct.score + hm + oc + rt.score + knowledgeDelta * 0.85;
+            ff.score +
+            ct.score +
+            hm +
+            oc +
+            rt.score +
+            comboRecovery +
+            knowledgeDelta * 0.85;
           const total = Math.max(0, Math.min(100, Math.round(rawTotal)));
 
-          const brief = composeStylistBrief(evalCtx, evaluations, ct.label);
+          const brief = composeStylistBrief(
+            evalCtx,
+            evaluations,
+            ct.label,
+            rt.rotationNote
+          );
           const captionParts = [ct.label];
           if (effectiveProfile?.isEnabled) captionParts.push(effectiveProfile.seasonLabel);
           if (roomIntent !== "auto") captionParts.push(ROOM_INTENT_VECTORS[roomIntent].label);
@@ -459,10 +666,12 @@ export function generateOutfitRecipes(
     }
   }
 
-  // Sort strictly: Level 2/3 hard avoids & muddy clashes last, then descending unclamped score
+  // Mode-aware sorting
   scored.sort((a, b) => {
-    if (a.hasHardAvoidNearFace !== b.hasHardAvoidNearFace) {
-      return a.hasHardAvoidNearFace ? 1 : -1;
+    if (dressMeMode !== "full_closet") {
+      if (a.hasHardAvoidNearFace !== b.hasHardAvoidNearFace) {
+        return a.hasHardAvoidNearFace ? 1 : -1;
+      }
     }
     if (a.hasMuddyClash !== b.hasMuddyClash) {
       return a.hasMuddyClash ? 1 : -1;
@@ -470,24 +679,70 @@ export function generateOutfitRecipes(
     return b.breakdown.knowledgeDelta - a.breakdown.knowledgeDelta;
   });
 
-  // WRR-01: Return 1 Dominant Pick + up to 3 Structurally Distinct Alternatives (k = 4)
-  const picked: OutfitRecipe[] = [];
-  for (const rec of scored) {
-    if (picked.length === 0) {
-      picked.push(rec);
-    } else if (picked.length < 4) {
-      const differs = picked.every((p) => {
-        const diffCount =
-          (p.outfit.base.id !== rec.outfit.base.id ? 1 : 0) +
-          (p.outfit.bottom.id !== rec.outfit.bottom.id ? 1 : 0) +
-          (p.outfit.outer?.id !== rec.outfit.outer?.id ? 1 : 0) +
-          (p.outfit.shoes.id !== rec.outfit.shoes.id ? 1 : 0);
-        return diffCount >= 1;
-      });
-      if (differs) picked.push(rec);
-    } else {
-      break;
+  // MMR-Style Diverse Selection (up to maxResults = 12)
+  if (scored.length === 0 || maxResults <= 0) return [];
+  const tierOf = (r: OutfitRecipe): number => {
+    if (dressMeMode !== "full_closet" && r.hasHardAvoidNearFace) return 2;
+    if (r.hasMuddyClash) return 1;
+    return 0;
+  };
+  const picked: OutfitRecipe[] = [scored[0]];
+  const remaining = scored.slice(1);
+
+  while (picked.length < maxResults && remaining.length > 0) {
+    let bestIdx = 0;
+    let bestTier = Infinity;
+    let bestUtility = -Infinity;
+
+    for (let i = 0; i < remaining.length; i++) {
+      const candidate = remaining[i];
+      const tier = tierOf(candidate);
+      if (tier > bestTier) continue;
+
+      let repetitionPenalty = 0;
+
+      for (const prev of picked) {
+        if (!locked.base && candidate.outfit.base.id === prev.outfit.base.id) {
+          repetitionPenalty += 12;
+        }
+        if (
+          !locked.outer &&
+          candidate.outfit.outer !== null &&
+          candidate.outfit.outer.id === prev.outfit.outer?.id
+        ) {
+          repetitionPenalty += 8;
+        }
+        if (
+          !locked.bottom &&
+          candidate.outfit.bottom.id === prev.outfit.bottom.id
+        ) {
+          repetitionPenalty += 7;
+        }
+        if (
+          !locked.shoes &&
+          candidate.outfit.shoes.id === prev.outfit.shoes.id
+        ) {
+          repetitionPenalty += 4;
+        }
+        if (
+          !(locked.base && locked.bottom) &&
+          candidate.outfit.base.id === prev.outfit.base.id &&
+          candidate.outfit.bottom.id === prev.outfit.bottom.id
+        ) {
+          repetitionPenalty += 18;
+        }
+      }
+
+      const utility = candidate.breakdown.knowledgeDelta - repetitionPenalty;
+      if (tier < bestTier || utility > bestUtility) {
+        bestTier = tier;
+        bestUtility = utility;
+        bestIdx = i;
+      }
     }
+
+    picked.push(remaining.splice(bestIdx, 1)[0]);
   }
+
   return picked;
 }

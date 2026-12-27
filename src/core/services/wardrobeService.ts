@@ -6,6 +6,7 @@ import {
   Outfit,
   OwnershipStatus,
   SoleToneDomain,
+  StylingPreference,
   TenantScope,
   WearLog,
 } from "@/core/domain/schemas";
@@ -28,6 +29,7 @@ export interface AddGarmentInput {
   notes?: string;
   priceMajor?: number;
   currency?: CurrencyCode;
+  stylingPreference?: StylingPreference;
 }
 
 export interface SaveOutfitInput {
@@ -76,6 +78,7 @@ export function createWardrobeService(
         notes: input.notes?.trim() || undefined,
         priceMinor: majorToMinor(input.priceMajor),
         currency: input.currency ?? "INR",
+        stylingPreference: input.stylingPreference,
         ...createAuditMeta(),
       };
 
@@ -88,7 +91,14 @@ export function createWardrobeService(
       patch: Partial<
         Pick<
           GarmentItem,
-          "name" | "hex" | "status" | "notes" | "templateId" | "priceMinor" | "currency"
+          | "name"
+          | "hex"
+          | "status"
+          | "notes"
+          | "templateId"
+          | "priceMinor"
+          | "currency"
+          | "stylingPreference"
         >
       >
     ): Promise<Result<GarmentItem>> {
