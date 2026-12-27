@@ -563,4 +563,92 @@ describe("Outfit Recipe Engine & Deliberate Buy Check", () => {
     expect(distinctBottoms.size).toBeGreaterThanOrEqual(3);
     expect(distinctOuters.size).toBeGreaterThanOrEqual(3);
   });
+
+  it("blocks clashing multi-hue combos (light blue + maroon jacket + green chinos) while allowing clean neutral anchors", () => {
+    const profile = makeDeepAutumnProfile("medium_high");
+    const lightBlueTee = makeGarment({ name: "Light Blue Tee", slot: "base", templateId: "tshirt_default", hex: "#9EC5E8" });
+    const creamTee = makeGarment({ name: "Warm Cream Tee", slot: "base", templateId: "tshirt_default", hex: "#EFE7DA" });
+    const maroonJacket = makeGarment({ name: "Maroon Jacket", slot: "outer", templateId: "overshirt_default", hex: "#5B2331" });
+    const espressoOvershirt = makeGarment({ name: "Espresso Overshirt", slot: "outer", templateId: "overshirt_default", hex: "#3B2820" });
+    const charcoalChinos = makeGarment({ name: "Charcoal Chinos", slot: "bottom", templateId: "chinos_default", hex: "#34373B" });
+    const greenChinos = makeGarment({ name: "Green Chinos", slot: "bottom", templateId: "chinos_default", hex: "#4A5D3F" });
+    const creamSneakers = makeGarment({ name: "Cream Sneakers", slot: "shoes", templateId: "minimal_sneakers", hex: "#EFE7DA" });
+
+    const all = [
+      lightBlueTee,
+      creamTee,
+      maroonJacket,
+      espressoOvershirt,
+      charcoalChinos,
+      greenChinos,
+      creamSneakers,
+    ];
+
+    // 1. Returned pool must exclude Light Blue + Maroon + Green clash when clean outfits exist
+    const pool = generateOutfitRecipes(all, profile, [], [], {
+      occasion: "smart_casual",
+      dressMeMode: "balanced",
+      maxResults: 12,
+    });
+    const circusInPool = pool.find(
+      (r) =>
+        r.outfit.base.id === lightBlueTee.id &&
+        r.outfit.outer?.id === maroonJacket.id &&
+        r.outfit.bottom.id === greenChinos.id
+    );
+    expect(circusInPool).toBeUndefined();
+    expect(pool.every((r) => !r.hasColorClash)).toBe(true);
+
+    // 2. When forced via locks, Light Blue + Maroon + Green is flagged hasColorClash and gets NO JACKET_RESCUE
+    const forced = generateOutfitRecipes(all, profile, [], [], {
+      occasion: "smart_casual",
+      dressMeMode: "balanced",
+      lockedSlots: {
+        base: lightBlueTee.id,
+        outer: maroonJacket.id,
+        bottom: greenChinos.id,
+      },
+    });
+    expect(forced[0].hasColorClash).toBe(true);
+    expect(
+      forced[0].evaluations.some((e) => e.alertCode === "JACKET_RESCUE")
+    ).toBe(false);
+
+    // 3. Maroon Jacket + Warm Cream Tee + Charcoal Chinos is clean (zero clash)
+    const maroonClean = generateOutfitRecipes(all, profile, [], [], {
+      occasion: "smart_casual",
+      dressMeMode: "balanced",
+      lockedSlots: {
+        base: creamTee.id,
+        outer: maroonJacket.id,
+        bottom: charcoalChinos.id,
+      },
+    });
+    expect(maroonClean[0].hasColorClash).toBe(false);
+
+    // 4. Green Chinos + Warm Cream Tee + Espresso Overshirt is clean (zero clash)
+    const greenClean = generateOutfitRecipes(all, profile, [], [], {
+      occasion: "smart_casual",
+      dressMeMode: "balanced",
+      lockedSlots: {
+        base: creamTee.id,
+        outer: espressoOvershirt.id,
+        bottom: greenChinos.id,
+      },
+    });
+    expect(greenClean[0].hasColorClash).toBe(false);
+
+    // 5. Light Blue Tee + Espresso Overshirt + Charcoal Chinos is rescued cleanly (zero clash)
+    const blueRescued = generateOutfitRecipes(all, profile, [], [], {
+      occasion: "smart_casual",
+      dressMeMode: "balanced",
+      lockedSlots: {
+        base: lightBlueTee.id,
+        outer: espressoOvershirt.id,
+        bottom: charcoalChinos.id,
+      },
+    });
+    expect(blueRescued[0].hasColorClash).toBe(false);
+    expect(blueRescued[0].hasHardAvoidNearFace).toBe(false);
+  });
 });

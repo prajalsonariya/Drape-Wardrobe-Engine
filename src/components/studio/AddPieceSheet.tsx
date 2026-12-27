@@ -15,6 +15,7 @@ import { PhotoColorScannerSheet } from "./PhotoColorScannerSheet";
 import { APP_NAME } from "@/config/app";
 import { hexToHsv, hsvToHex } from "@/engine/colorScience";
 import { getNearestColorName } from "@/core/color/colorNames";
+import { useNestedBackHandler } from "@/hooks/useBackNavigation";
 
 const CATEGORY_TABS: { id: PrimaryGarmentTab; label: string }[] = [
   { id: "outer", label: "Jackets" },
@@ -102,6 +103,9 @@ export const AddPieceSheet: React.FC<AddPieceSheetProps> = ({
   const [showDetails, setShowDetails] = useState(false);
   const [showCustomColor, setShowCustomColor] = useState(false);
   const [showScanner, setShowScanner] = useState(false);
+
+  useNestedBackHandler(showCustomColor, () => setShowCustomColor(false));
+  useNestedBackHandler(showScanner, () => setShowScanner(false));
   const [hsv, setHsv] = useState(() => hexToHsv(initialHex ?? "#EAE2D3"));
 
   const touchStartX = useRef<number | null>(null);

@@ -48,6 +48,25 @@ function minDeltaE00(hex: string, swatches: { hex: string }[]): number {
   return best;
 }
 
+export function hueDiffDeg(h1: number, h2: number): number {
+  const d = Math.abs(h1 - h2) % 360;
+  return d > 180 ? 360 - d : d;
+}
+
+/**
+ * Classifies whether a garment color acts as a true wardrobe neutral
+ * (achromatic, very dark neutral, crisp/warm white, or muted sand/taupe/khaki).
+ * Chromatic colors (light blue, maroon, olive/forest green, rust, teal) return false.
+ */
+export function isWardrobeNeutralHex(hex: string): boolean {
+  const lch = getOklch(hex);
+  if (lch.C < 0.032) return true;
+  if (lch.L < 0.28 && lch.C < 0.055) return true;
+  if (lch.L > 0.86 && lch.C < 0.04) return true;
+  if (lch.H >= 55 && lch.H <= 105 && lch.C < 0.058) return true;
+  return false;
+}
+
 export function isInPaletteAnchor(
   hex: string,
   profile: ColorProfileV2
@@ -60,6 +79,41 @@ export function isInPaletteAnchor(
   const goodDist = minDeltaE00(hex, good);
   const avoidDist = minDeltaE00(hex, profile.palette.hardAvoids);
   return goodDist <= 14 && !(avoidDist <= 8.5 && avoidDist < goodDist);
+}
+
+/**
+ * A jacket can optically rescue a borderline/avoid base only if the jacket is
+ * a true neutral / coreNeutral (not a hardAvoid), OR an in-palette analogous
+ * shade (hue distance <= 45°, e.g., deep navy over light blue, forest over sage).
+ * Unrelated powerAccents (e.g., maroon over light blue) cannot rescue.
+ */
+export function isJacketRescueAnchor(
+  outerHex: string,
+  baseHex: string,
+  profile: ColorProfileV2
+): boolean {
+  const good = [
+    ...profile.palette.coreNeutrals,
+    ...profile.palette.lightBases,
+    ...profile.palette.powerAccents,
+  ];
+  const goodDist = minDeltaE00(outerHex, good);
+  const avoidDist = minDeltaE00(outerHex, profile.palette.hardAvoids);
+  if (avoidDist <= 8.5 && avoidDist < goodDist) return false;
+
+  const neutralDist = minDeltaE00(outerHex, profile.palette.coreNeutrals);
+  if (neutralDist <= 14 || isWardrobeNeutralHex(outerHex)) {
+    return true;
+  }
+
+  if (isInPaletteAnchor(outerHex, profile)) {
+    const outerLch = getOklch(outerHex);
+    const baseLch = getOklch(baseHex);
+    if (hueDiffDeg(outerLch.H, baseLch.H) <= 45) {
+      return true;
+    }
+  }
+  return false;
 }
 
 export function isPersonalSoloAllowed(
@@ -102,7 +156,7 @@ export const COLOR_OPTICS_RULES: KnowledgeRule<OutfitEvaluationContext>[] = [
         ...profile.palette.powerAccents,
       ];
       const outerIsAnchor = Boolean(
-        ctx.outer && isInPaletteAnchor(ctx.outer.hex, profile)
+        ctx.outer && isJacketRescueAnchor(ctx.outer.hex, ctx.base.hex, profile)
       );
       const facePieces = getFaceFramePieces(ctx);
       let penalty = 0;
@@ -266,7 +320,7 @@ export const COLOR_OPTICS_RULES: KnowledgeRule<OutfitEvaluationContext>[] = [
       const profile = ctx.colorProfile;
       if (!profile || !profile.isEnabled || !profile.oliveFlag) return null;
       const outerIsAnchor = Boolean(
-        ctx.outer && isInPaletteAnchor(ctx.outer.hex, profile)
+        ctx.outer && isJacketRescueAnchor(ctx.outer.hex, ctx.base.hex, profile)
       );
       for (const piece of getFaceFramePieces(ctx)) {
         if (
@@ -367,7 +421,7 @@ export const COLOR_OPTICS_RULES: KnowledgeRule<OutfitEvaluationContext>[] = [
       if (modePenalty === 0) return null;
       if (
         isPersonalSoloAllowed(ctx.base, profile) ||
-        (ctx.outer && isInPaletteAnchor(ctx.outer.hex, profile))
+        (ctx.outer && isJacketRescueAnchor(ctx.outer.hex, ctx.base.hex, profile))
       ) {
         return null;
       }

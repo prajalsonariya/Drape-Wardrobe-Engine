@@ -12,6 +12,7 @@ import {
 import { getTemplateDef } from "@/types/templates";
 import { ColorizedThumb } from "./ColorizedThumb";
 import { EditPieceModal } from "./EditPieceModal";
+import { useNestedBackHandler } from "@/hooks/useBackNavigation";
 
 const FILTER_TABS: { id: PrimaryGarmentTab | "all"; label: string }[] = [
   { id: "all", label: "All" },
@@ -47,6 +48,12 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ onOpenAdd }) => {
   const [confirmHoldDelete, setConfirmHoldDelete] = useState(false);
   const [editingItem, setEditingItem] = useState<LibraryItem | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+
+  useNestedBackHandler(Boolean(holdItem), () => {
+    setHoldItem(null);
+    setConfirmHoldDelete(false);
+  });
+  useNestedBackHandler(Boolean(editingItem), () => setEditingItem(null));
 
   const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const holdTriggeredRef = useRef(false);

@@ -92,6 +92,7 @@ uniform int uEnvMode; // 0=gallery/off, 1=spotlight, 2=daylight, 3=golden, 4=eve
 uniform int uIsShoe;
 uniform int uCompareOriginal;
 uniform int uUntinted;
+uniform vec2 uCropU;
 
 uniform int uHasShadow;
 uniform sampler2D uShadowTex;
@@ -156,6 +157,7 @@ float blurredShadow(sampler2D tex, vec4 rect, vec2 stageUv, vec2 offset, vec2 ra
 }
 
 void main() {
+  if (vUv.x < uCropU.x || vUv.x > uCropU.y) discard;
   vec4 texSample = texture(uTex, vUv);
   float alpha = texSample.a;
   if (alpha < 0.015) discard;
@@ -391,6 +393,7 @@ interface DrawEntry {
   occlusion: number;
   untinted?: boolean;
   isShoe?: boolean;
+  cropU?: [number, number];
   shadowCasterKey?: StudioAssetKey;
   shadowCasterRect?: StageRect;
   shadowOffsetPx?: [number, number];
@@ -752,6 +755,11 @@ export class FabricRelighter {
       gl.getUniformLocation(this.fabricProg, "uUntinted"),
       entry.untinted ? 1 : 0
     );
+    gl.uniform2f(
+      gl.getUniformLocation(this.fabricProg, "uCropU"),
+      entry.cropU ? entry.cropU[0] : 0.0,
+      entry.cropU ? entry.cropU[1] : 1.0
+    );
 
     const shadowLayer = entry.shadowCasterKey
       ? this.layers.get(entry.shadowCasterKey)
@@ -923,7 +931,7 @@ export class FabricRelighter {
       }
     };
 
-    const pushShoeSole = (rect: StageRect) => {
+    const pushShoeSole = (rect: StageRect, cropU?: [number, number]) => {
       if (this.layers.has("shoes_sole")) {
         drawList.push({
           key: "shoes_sole",
@@ -932,6 +940,7 @@ export class FabricRelighter {
           hex: soleHex,
           occlusion: 1.0,
           isShoe: true,
+          cropU,
         });
       }
     };
@@ -982,7 +991,7 @@ export class FabricRelighter {
     }
 
     // FULL OUTFIT SANDWICH
-    const { upper, lower, shoes } = OUTFIT_RECTS;
+    const { upper, lower } = OUTFIT_RECTS;
     const jacketOn = outfit.outer.enabled;
     const midAssets = this.resolveMidAssets(outfit);
     const hasLayerOver = jacketOn || Boolean(midAssets);
@@ -993,26 +1002,71 @@ export class FabricRelighter {
     const bottomAssets = this.resolveBottomAssets(outfit);
     const shoesAsset = this.resolveShoesAsset(outfit);
 
+    // 0. Footwear — split pair horizontally so left/right collars align dead-center under each pant/shorts leg
+    const isShorts = bottomAssets.front === "shorts_front";
+    const leftLegCenterX = isShorts ? 423.2 : 433.5;
+    const rightLegCenterX = isShorts ? 655.9 : 647.5;
+    const shoeW = 430;
+    const shoeH = 573;
+    const shoeY = 1352;
+    const splitU = 0.528;
+    const leftCollarU = 0.396;
+    const rightCollarU = 0.66;
+
+    const leftShoeRect: StageRect = {
+      x: leftLegCenterX - leftCollarU * shoeW,
+      y: shoeY,
+      w: shoeW,
+      h: shoeH,
+    };
+    const rightShoeRect: StageRect = {
+      x: rightLegCenterX - rightCollarU * shoeW,
+      y: shoeY,
+      w: shoeW,
+      h: shoeH,
+    };
+
+    // Per-shoe soft contact shadows directly under each sole
     this.drawGroundShadow(
-      540,
-      1740,
-      168,
-      20,
+      leftLegCenterX - 18,
+      1768,
+      78,
+      16,
+      Math.min(0.5, 0.24 * groundShadowMult),
+      zoom,
+      pan
+    );
+    this.drawGroundShadow(
+      rightLegCenterX + 18,
+      1768,
+      78,
+      16,
       Math.min(0.5, 0.24 * groundShadowMult),
       zoom,
       pan
     );
 
-    // 0. Footwear
     drawList.push({
       key: shoesAsset,
       garment: "shoes",
-      rect: shoes,
+      rect: leftShoeRect,
       hex: outfit.shoes.hex,
       occlusion: 1.0,
       isShoe: true,
+      cropU: [0.0, splitU],
     });
-    pushShoeSole(shoes);
+    pushShoeSole(leftShoeRect, [0.0, splitU]);
+
+    drawList.push({
+      key: shoesAsset,
+      garment: "shoes",
+      rect: rightShoeRect,
+      hex: outfit.shoes.hex,
+      occlusion: 1.0,
+      isShoe: true,
+      cropU: [splitU, 1.0],
+    });
+    pushShoeSole(rightShoeRect, [splitU, 1.0]);
 
     // 1. Blazer / Jacket Back
     if (jacketOn && outerAssets.back && this.layers.has(outerAssets.back)) {
@@ -1190,6 +1244,7 @@ export class FabricRelighter {
       const u = (stageX - fitted.x / VIRTUAL_W) / (fitted.w / VIRTUAL_W);
       const v = (stageY - fitted.y / VIRTUAL_H) / (fitted.h / VIRTUAL_H);
       if (u < 0 || u > 1 || v < 0 || v > 1) continue;
+      if (entry.cropU && (u < entry.cropU[0] || u > entry.cropU[1])) continue;
 
       const hx = Math.min(layer.hitW - 1, Math.floor(u * layer.hitW));
       const hy = Math.min(layer.hitH - 1, Math.floor(v * layer.hitH));

@@ -46,6 +46,7 @@ import { BuyCheckSheet } from "./BuyCheckSheet";
 import { DressMeMode, RoomIntent, StylingOccasion } from "@/core/domain/colorProfile";
 import { hexToCielab } from "@/core/color/colorSpace";
 import { useCloudSync } from "@/infrastructure/storage/remote/useCloudSync";
+import { useBackNavigation } from "@/hooks/useBackNavigation";
 
 const DRESS_ME_MODES: { id: DressMeMode; label: string }[] = [
   { id: "best_match", label: "Best Match" },
@@ -103,7 +104,8 @@ const SHADER_SLIDERS: {
 
 export const StudioWorkbench: React.FC = () => {
   const [hydrated, setHydrated] = useState(false);
-  useCloudSync(hydrated);
+  const servicesReady = useStudioStore((s) => s.servicesReady);
+  useCloudSync(hydrated, servicesReady);
   const [showMoodPopover, setShowMoodPopover] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [showLabControls, setShowLabControls] = useState(false);
@@ -197,6 +199,53 @@ export const StudioWorkbench: React.FC = () => {
     setToast(msg);
     setTimeout(() => setToast(null), 1600);
   };
+
+  useBackNavigation({
+    onBack: () => {
+      if (addSheetProps.open) {
+        setAddSheetProps({ open: false });
+        return true;
+      }
+      if (showColorProfile) {
+        setShowColorProfile(false);
+        return true;
+      }
+      if (showBuyCheck) {
+        setShowBuyCheck(false);
+        return true;
+      }
+      if (showBreakdown) {
+        setShowBreakdown(false);
+        return true;
+      }
+      if (showSettings) {
+        setShowSettings(false);
+        return true;
+      }
+      if (showMoodPopover) {
+        setShowMoodPopover(false);
+        return true;
+      }
+      if (showStyleControls) {
+        setShowStyleControls(false);
+        return true;
+      }
+      if (appTab === "solo") {
+        clearActiveLibraryItem();
+        setAppTab("outfit");
+        return true;
+      }
+      if (appTab === "library") {
+        setAppTab("outfit");
+        return true;
+      }
+      return false;
+    },
+    onExitWarn: (msg) => {
+      setToast(msg);
+      setTimeout(() => setToast(null), 2100);
+    },
+  });
 
   const activeMood = useMemo(
     () => SCENE_MOODS.find((m) => m.id === sceneMood) ?? SCENE_MOODS[0],

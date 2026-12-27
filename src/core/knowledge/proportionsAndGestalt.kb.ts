@@ -6,6 +6,7 @@ import {
 } from "@/core/color/colorSpace";
 import { getTemplateDef } from "@/types/templates";
 import { KnowledgeRule, OutfitEvaluationContext } from "./types";
+import { hueDiffDeg, isWardrobeNeutralHex } from "./colorOptics.kb";
 
 function getOklch(hex: string) {
   return oklabToOklch(linearRgbToOklab(hexToLinearRgb(hex)));
@@ -133,21 +134,35 @@ export const PROPORTIONS_AND_GESTALT_RULES: KnowledgeRule<OutfitEvaluationContex
     caveat:
       "Exempt in festive cultural contexts where multi-tone jewel layering is normatively prized.",
     evaluate(ctx) {
-      const chromatic = [ctx.outer, ctx.base, ctx.bottom].filter(
-        (i) => i && getOklch(i.hex).C > 0.08
+      const visible = [ctx.outer, ctx.base, ctx.bottom].filter(
+        (i): i is NonNullable<typeof i> => Boolean(i)
       );
+      const chromatic = visible.filter((i) => !isWardrobeNeutralHex(i.hex));
       if (chromatic.length >= 3) {
-        return {
-          ruleId: "PRP-05",
-          evidenceTier: "heuristic",
-          domain: "proportionsAndGestalt",
-          precedence: 6,
-          deltaScore: -8,
-          severity: "info",
-          message:
-            "Visible outfit splits across 3 competing chromatic zones; anchoring ~60% in a calm neutral keeps the 60-30-10 hierarchy clearer.",
-          caveat: this.caveat,
-        };
+        let maxHueDiff = 0;
+        for (let i = 0; i < chromatic.length; i++) {
+          for (let j = i + 1; j < chromatic.length; j++) {
+            const dH = hueDiffDeg(
+              getOklch(chromatic[i].hex).H,
+              getOklch(chromatic[j].hex).H
+            );
+            if (dH > maxHueDiff) maxHueDiff = dH;
+          }
+        }
+        if (maxHueDiff > 42) {
+          return {
+            ruleId: "PRP-05",
+            evidenceTier: "heuristic",
+            domain: "proportionsAndGestalt",
+            precedence: 6,
+            deltaScore: -12,
+            alertCode: "CHROMATIC_OVERLOAD",
+            severity: "watchout",
+            message:
+              "Visible outfit splits across 3 competing chromatic zones; anchoring at least one layer in a true neutral keeps the palette cohesive.",
+            caveat: this.caveat,
+          };
+        }
       }
       return null;
     },

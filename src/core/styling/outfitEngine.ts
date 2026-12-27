@@ -21,8 +21,11 @@ import {
 } from "@/core/knowledge/types";
 import {
   COLOR_OPTICS_RULES,
+  hueDiffDeg,
   isInPaletteAnchor,
+  isJacketRescueAnchor,
   isPersonalSoloAllowed,
+  isWardrobeNeutralHex,
 } from "@/core/knowledge/colorOptics.kb";
 import { SURFACE_AND_METALS_RULES } from "@/core/knowledge/surfaceAndMetals.kb";
 import {
@@ -69,6 +72,7 @@ export interface OutfitRecipe {
   caption: string;
   hasHardAvoidNearFace: boolean;
   hasMuddyClash: boolean;
+  hasColorClash: boolean;
   evaluations: RuleEvaluation[];
   brief: StylistBrief;
 }
@@ -122,8 +126,27 @@ function getOklch(hex: string) {
 }
 
 function isNeutralHex(hex: string): boolean {
-  const lch = getOklch(hex);
-  return lch.C < 0.045 || lch.L < 0.2 || lch.L > 0.9;
+  return isWardrobeNeutralHex(hex);
+}
+
+function isRedMaroon(h: number): boolean {
+  return h <= 28 || h >= 335;
+}
+
+function isGreenOlive(h: number): boolean {
+  return h >= 100 && h <= 170;
+}
+
+function isCoolBlueCyan(h: number): boolean {
+  return h >= 195 && h <= 275;
+}
+
+function isWarmEarth(h: number): boolean {
+  return h >= 30 && h <= 85;
+}
+
+function isDeepNavy(lch: { L: number; H: number }): boolean {
+  return lch.H >= 225 && lch.H <= 275 && lch.L < 0.36;
 }
 
 function minDeltaE00(hex: string, swatches: { hex: string }[]): number {
@@ -239,7 +262,7 @@ function scoreBaseFaceFrame(
   }
 
   const outerEval = scorePieceFaceFrameFit(outer, profile, mode);
-  const outerIsAnchor = isInPaletteAnchor(outer.hex, profile);
+  const outerIsAnchor = isJacketRescueAnchor(outer.hex, base.hex, profile);
   const jacketRescued = outerIsAnchor && baseEval.isHardAvoid;
 
   const avg = outerIsAnchor
@@ -413,18 +436,102 @@ function scoreBaseRotation(
   return { score, freshnessLabel, rotationNote };
 }
 
-function scoreBaseHarmony(c: OutfitCandidate): number {
+function scoreBaseHarmony(
+  c: OutfitCandidate
+): { score: number; hasColorClash: boolean } {
   const pairs: [GarmentItem, GarmentItem][] = [
-    ...(c.outer ? [[c.outer, c.base] as [GarmentItem, GarmentItem], [c.outer, c.bottom] as [GarmentItem, GarmentItem]] : []),
+    ...(c.outer
+      ? [
+          [c.outer, c.base] as [GarmentItem, GarmentItem],
+          [c.outer, c.bottom] as [GarmentItem, GarmentItem],
+        ]
+      : []),
     [c.base, c.bottom],
   ];
-  let score = 14;
+  let score = 15;
+  let hasColorClash = false;
+
   for (const [a, b] of pairs) {
     const dL = Math.abs(hexToCielab(a.hex).L - hexToCielab(b.hex).L);
-    if (isNeutralHex(a.hex) || isNeutralHex(b.hex)) score += 2;
-    else if (dL >= 18) score += 1.5;
+    const aNeutral = isWardrobeNeutralHex(a.hex);
+    const bNeutral = isWardrobeNeutralHex(b.hex);
+
+    if (aNeutral || bNeutral) {
+      score += dL >= 14 ? 2 : 0.5;
+      continue;
+    }
+
+    const lchA = getOklch(a.hex);
+    const lchB = getOklch(b.hex);
+    const dH = hueDiffDeg(lchA.H, lchB.H);
+
+    // Harsh red/maroon + green/olive clash
+    if (
+      (isRedMaroon(lchA.H) && isGreenOlive(lchB.H)) ||
+      (isGreenOlive(lchA.H) && isRedMaroon(lchB.H))
+    ) {
+      score -= 10;
+      hasColorClash = true;
+      continue;
+    }
+
+    // Red/maroon + light cool blue clash
+    if (
+      (isRedMaroon(lchA.H) && isCoolBlueCyan(lchB.H) && lchB.L > 0.58) ||
+      (isRedMaroon(lchB.H) && isCoolBlueCyan(lchA.H) && lchA.L > 0.58)
+    ) {
+      score -= 9;
+      hasColorClash = true;
+      continue;
+    }
+
+    // Monochromatic / analogous harmony
+    if (dH <= 42 && dL >= 14) {
+      score += 1.5;
+      continue;
+    }
+
+    // Classic menswear complement: deep navy + warm earth or olive/green
+    if (
+      (isDeepNavy(lchA) && (isWarmEarth(lchB.H) || isGreenOlive(lchB.H))) ||
+      (isDeepNavy(lchB) && (isWarmEarth(lchA.H) || isGreenOlive(lchA.H)))
+    ) {
+      score += 1.5;
+      continue;
+    }
+
+    // Unrelated chromatic pair (dH > 42)
+    score -= 6;
+    if (lchA.C > 0.065 && lchB.C > 0.065) {
+      hasColorClash = true;
+    }
   }
-  return Math.max(0, Math.min(20, Math.round(score * 10) / 10));
+
+  // 3-Chromatic Overload: outer, base, and bottom all non-neutral spanning > 42°
+  if (c.outer) {
+    const visible = [c.outer, c.base, c.bottom];
+    if (visible.every((p) => !isWardrobeNeutralHex(p.hex))) {
+      let maxHueDiff = 0;
+      for (let i = 0; i < visible.length; i++) {
+        for (let j = i + 1; j < visible.length; j++) {
+          const dH = hueDiffDeg(
+            getOklch(visible[i].hex).H,
+            getOklch(visible[j].hex).H
+          );
+          if (dH > maxHueDiff) maxHueDiff = dH;
+        }
+      }
+      if (maxHueDiff > 42) {
+        score -= 12;
+        hasColorClash = true;
+      }
+    }
+  }
+
+  return {
+    score: Math.max(0, Math.min(20, Math.round(score * 10) / 10)),
+    hasColorClash,
+  };
 }
 
 function scoreBaseOccasion(
@@ -576,7 +683,8 @@ export function generateOutfitRecipes(
             request.occasion,
             roomIntent
           );
-          const hm = scoreBaseHarmony(candidate);
+          const hmRes = scoreBaseHarmony(candidate);
+          const hm = hmRes.score;
           const oc = scoreBaseOccasion(
             candidate,
             request.occasion,
@@ -618,6 +726,9 @@ export function generateOutfitRecipes(
           const hasMuddyClash = evaluations.some(
             (e) => e.alertCode === "UNCANNY_NEAR_MATCH"
           );
+          const hasColorClash =
+            hmRes.hasColorClash ||
+            evaluations.some((e) => e.alertCode === "CHROMATIC_OVERLOAD");
           const hasHardAvoid =
             ff.hasHardAvoid ||
             evaluations.some((e) => e.alertCode === "FACE_FRAME_AVOID");
@@ -658,6 +769,7 @@ export function generateOutfitRecipes(
             caption: captionParts.join(" · "),
             hasHardAvoidNearFace: hasHardAvoid,
             hasMuddyClash,
+            hasColorClash,
             evaluations,
             brief,
           });
@@ -673,8 +785,10 @@ export function generateOutfitRecipes(
         return a.hasHardAvoidNearFace ? 1 : -1;
       }
     }
-    if (a.hasMuddyClash !== b.hasMuddyClash) {
-      return a.hasMuddyClash ? 1 : -1;
+    const aClash = a.hasMuddyClash || a.hasColorClash;
+    const bClash = b.hasMuddyClash || b.hasColorClash;
+    if (aClash !== bClash) {
+      return aClash ? 1 : -1;
     }
     return b.breakdown.knowledgeDelta - a.breakdown.knowledgeDelta;
   });
@@ -683,11 +797,12 @@ export function generateOutfitRecipes(
   if (scored.length === 0 || maxResults <= 0) return [];
   const tierOf = (r: OutfitRecipe): number => {
     if (dressMeMode !== "full_closet" && r.hasHardAvoidNearFace) return 2;
-    if (r.hasMuddyClash) return 1;
+    if (r.hasMuddyClash || r.hasColorClash) return 1;
     return 0;
   };
   const picked: OutfitRecipe[] = [scored[0]];
   const remaining = scored.slice(1);
+  let cleanPickedCount = tierOf(scored[0]) === 0 ? 1 : 0;
 
   while (picked.length < maxResults && remaining.length > 0) {
     let bestIdx = 0;
@@ -700,6 +815,11 @@ export function generateOutfitRecipes(
       if (tier > bestTier) continue;
 
       let repetitionPenalty = 0;
+      const outerIsNeutral = candidate.outfit.outer
+        ? isWardrobeNeutralHex(candidate.outfit.outer.hex)
+        : false;
+      const bottomIsNeutral = isWardrobeNeutralHex(candidate.outfit.bottom.hex);
+      const shoesAreNeutral = isWardrobeNeutralHex(candidate.outfit.shoes.hex);
 
       for (const prev of picked) {
         if (!locked.base && candidate.outfit.base.id === prev.outfit.base.id) {
@@ -710,19 +830,19 @@ export function generateOutfitRecipes(
           candidate.outfit.outer !== null &&
           candidate.outfit.outer.id === prev.outfit.outer?.id
         ) {
-          repetitionPenalty += 8;
+          repetitionPenalty += outerIsNeutral ? 4 : 8;
         }
         if (
           !locked.bottom &&
           candidate.outfit.bottom.id === prev.outfit.bottom.id
         ) {
-          repetitionPenalty += 7;
+          repetitionPenalty += bottomIsNeutral ? 3 : 7;
         }
         if (
           !locked.shoes &&
           candidate.outfit.shoes.id === prev.outfit.shoes.id
         ) {
-          repetitionPenalty += 4;
+          repetitionPenalty += shoesAreNeutral ? 1.5 : 4;
         }
         if (
           !(locked.base && locked.bottom) &&
@@ -733,6 +853,9 @@ export function generateOutfitRecipes(
         }
       }
 
+      // Cap repetitionPenalty so diversity never elevates a poor combo over a strong one
+      repetitionPenalty = Math.min(18, repetitionPenalty);
+
       const utility = candidate.breakdown.knowledgeDelta - repetitionPenalty;
       if (tier < bestTier || utility > bestUtility) {
         bestTier = tier;
@@ -741,7 +864,14 @@ export function generateOutfitRecipes(
       }
     }
 
-    picked.push(remaining.splice(bestIdx, 1)[0]);
+    // Quality floor: stop adding clashing combos once we already have at least 4 clean outfits
+    if (bestTier > 0 && cleanPickedCount >= 4) {
+      break;
+    }
+
+    const chosen = remaining.splice(bestIdx, 1)[0];
+    if (tierOf(chosen) === 0) cleanPickedCount += 1;
+    picked.push(chosen);
   }
 
   return picked;
