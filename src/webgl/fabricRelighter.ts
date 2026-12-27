@@ -425,6 +425,10 @@ export class FabricRelighter {
   private vao: WebGLVertexArrayObject;
   private layers = new Map<StudioAssetKey, LoadedLayer>();
   private loadingUrls = new Map<StudioAssetKey, string>();
+  private assetUrls: Partial<Record<StudioAssetKey, string>> = {
+    ...DEFAULT_STUDIO_ASSETS,
+  };
+  private sampleCanvas: HTMLCanvasElement | null = null;
   private lastDrawList: DrawEntry[] = [];
   private onAssetLoaded?: () => void;
 
@@ -476,23 +480,34 @@ export class FabricRelighter {
       ...DEFAULT_STUDIO_ASSETS,
       ...overrides,
     };
+    this.assetUrls = combined;
 
+    // Remove layers whose URL disappeared or changed; only re-fetch lazily on render
     for (const key of Array.from(this.layers.keys())) {
-      if (!combined[key]) {
-        const entry = this.layers.get(key);
-        if (entry) this.gl.deleteTexture(entry.tex);
+      const nextUrl = combined[key];
+      const existing = this.layers.get(key);
+      if (!nextUrl || (existing && existing.url !== nextUrl)) {
+        if (existing) this.gl.deleteTexture(existing.tex);
         this.layers.delete(key);
       }
     }
+    for (const key of Array.from(this.loadingUrls.keys())) {
+      const nextUrl = combined[key];
+      if (!nextUrl || this.loadingUrls.get(key) !== nextUrl) {
+        this.loadingUrls.delete(key);
+      }
+    }
+  }
 
-    (Object.keys(combined) as StudioAssetKey[]).forEach((key) => {
-      const url = combined[key];
-      if (!url) return;
-      const existing = this.layers.get(key);
-      if (existing && existing.url === url) return;
-      if (this.loadingUrls.get(key) === url) return;
+  private ensureAsset(key: StudioAssetKey): boolean {
+    const url = this.assetUrls[key];
+    if (!url) return false;
+    const existing = this.layers.get(key);
+    if (existing && existing.url === url) return true;
+    if (this.loadingUrls.get(key) !== url) {
       this.loadTexture(key, url);
-    });
+    }
+    return false;
   }
 
   private loadTexture(key: StudioAssetKey, url: string): void {
@@ -517,11 +532,14 @@ export class FabricRelighter {
 
       const sampleW = 128;
       const sampleH = 170;
-      const off = document.createElement("canvas");
-      off.width = sampleW;
-      off.height = sampleH;
-      const ctx = off.getContext("2d", { willReadFrequently: true });
-      const lums: number[] = [];
+      if (!this.sampleCanvas) {
+        this.sampleCanvas = document.createElement("canvas");
+        this.sampleCanvas.width = sampleW;
+        this.sampleCanvas.height = sampleH;
+      }
+      const ctx = this.sampleCanvas.getContext("2d", { willReadFrequently: true });
+      const hist = new Uint32Array(256);
+      let opaqueCount = 0;
       const hitData = new Uint8Array(sampleW * sampleH);
 
       let minX = sampleW,
@@ -530,6 +548,7 @@ export class FabricRelighter {
         maxY = 0;
 
       if (ctx) {
+        ctx.clearRect(0, 0, sampleW, sampleH);
         ctx.drawImage(img, 0, 0, sampleW, sampleH);
         const px = ctx.getImageData(0, 0, sampleW, sampleH).data;
         for (let y = 0; y < sampleH; y++) {
@@ -546,22 +565,30 @@ export class FabricRelighter {
             }
             // Strictly INTERIOR opaque pixels (alpha > 0.96) for luminance calibration
             if (a > 245) {
-              const lum =
-                (0.299 * px[i * 4] +
-                  0.587 * px[i * 4 + 1] +
-                  0.114 * px[i * 4 + 2]) /
-                255;
-              lums.push(lum);
+              const bin = Math.min(
+                255,
+                Math.max(
+                  0,
+                  Math.round(0.299 * px[i * 4] + 0.587 * px[i * 4 + 1] + 0.114 * px[i * 4 + 2])
+                )
+              );
+              hist[bin] += 1;
+              opaqueCount += 1;
             }
           }
         }
       }
 
-      lums.sort((a, b) => a - b);
-      const pct = (p: number, fallback: number) =>
-        lums.length > 0
-          ? lums[Math.min(lums.length - 1, Math.floor(lums.length * p))]
-          : fallback;
+      const pct = (p: number, fallback: number) => {
+        if (opaqueCount === 0) return fallback;
+        const target = Math.min(opaqueCount - 1, Math.floor(opaqueCount * p));
+        let cum = 0;
+        for (let b = 0; b < 256; b++) {
+          cum += hist[b];
+          if (cum > target) return b / 255;
+        }
+        return fallback;
+      };
 
       const prev = this.layers.get(key);
       if (prev) gl.deleteTexture(prev.tex);
@@ -829,16 +856,18 @@ export class FabricRelighter {
     if (
       wantClosed &&
       def?.states.closed &&
-      this.layers.has(def.states.closed.front)
+      this.ensureAsset(def.states.closed.front)
     ) {
       return def.states.closed;
     }
-    if (def?.states.open && this.layers.has(def.states.open.front)) {
+    if (def?.states.open && this.ensureAsset(def.states.open.front)) {
       return def.states.open;
     }
-    if (def?.states.closed && this.layers.has(def.states.closed.front)) {
+    if (def?.states.closed && this.ensureAsset(def.states.closed.front)) {
       return def.states.closed;
     }
+    this.ensureAsset("jacket_back");
+    this.ensureAsset("jacket_front");
     return { back: "jacket_back", front: "jacket_front", solo: "jacket_original" };
   }
 
@@ -848,7 +877,8 @@ export class FabricRelighter {
   } | null {
     if (!outfit.mid.enabled) return null;
     const def = getTemplateDef(outfit.mid.templateId);
-    if (def?.states.open && this.layers.has(def.states.open.front)) {
+    if (def?.states.open && this.ensureAsset(def.states.open.front)) {
+      if (def.states.open.back) this.ensureAsset(def.states.open.back);
       return def.states.open;
     }
     return null;
@@ -863,15 +893,19 @@ export class FabricRelighter {
       outfit.mid.enabled &&
       outfit.mid.templateId === "crewneck_sweater" &&
       outfit.base.templateId === "tshirt_default" &&
-      this.layers.has("tshirt_crewneck")
+      this.ensureAsset("tshirt_crewneck")
     ) {
       return "tshirt_crewneck";
     }
-    if (!hasLayerOver && def?.solo && this.layers.has(def.solo)) return def.solo;
-    if (def?.states.open && this.layers.has(def.states.open.front)) {
+    if (!hasLayerOver && def?.solo && this.ensureAsset(def.solo)) return def.solo;
+    if (def?.states.open && this.ensureAsset(def.states.open.front)) {
       return def.states.open.front;
     }
-    return hasLayerOver ? "tshirt_layered" : "tshirt_original";
+    const fallback: StudioAssetKey = hasLayerOver
+      ? "tshirt_layered"
+      : "tshirt_original";
+    this.ensureAsset(fallback);
+    return fallback;
   }
 
   private resolveBottomAssets(outfit: OutfitState): {
@@ -879,15 +913,19 @@ export class FabricRelighter {
     front: StudioAssetKey;
   } {
     const def = getTemplateDef(outfit.bottom.templateId);
-    if (def?.states.open && this.layers.has(def.states.open.front)) {
+    if (def?.states.open && this.ensureAsset(def.states.open.front)) {
+      if (def.states.open.back) this.ensureAsset(def.states.open.back);
       return { back: def.states.open.back, front: def.states.open.front };
     }
+    this.ensureAsset("pants_back");
+    this.ensureAsset("pants_front");
     return { back: "pants_back", front: "pants_front" };
   }
 
   private resolveShoesAsset(outfit: OutfitState): StudioAssetKey {
     const def = getTemplateDef(outfit.shoes.templateId);
-    if (def?.solo && this.layers.has(def.solo)) return def.solo;
+    if (def?.solo && this.ensureAsset(def.solo)) return def.solo;
+    this.ensureAsset("shoes");
     return "shoes";
   }
 
@@ -919,7 +957,7 @@ export class FabricRelighter {
       soleTone === "tonal" ? outfit.shoes.hex : SOLE_TONE_HEX[soleTone];
 
     const pushButtons = (rect: StageRect) => {
-      if (this.layers.has("jacket_buttons")) {
+      if (this.ensureAsset("jacket_buttons")) {
         drawList.push({
           key: "jacket_buttons",
           garment: "outer",
@@ -932,7 +970,7 @@ export class FabricRelighter {
     };
 
     const pushShoeSole = (rect: StageRect, cropU?: [number, number]) => {
-      if (this.layers.has("shoes_sole")) {
+      if (this.ensureAsset("shoes_sole")) {
         drawList.push({
           key: "shoes_sole",
           garment: "shoes",
@@ -952,9 +990,10 @@ export class FabricRelighter {
         const outer = this.resolveOuterAssets(outfit);
         soloKey = outer.solo ?? outer.front;
       }
-      if (!soloKey || !this.layers.has(soloKey)) {
+      if (!soloKey || !this.ensureAsset(soloKey)) {
         soloKey =
           def?.states.open?.front ?? def?.states.closed?.front ?? "tshirt_original";
+        this.ensureAsset(soloKey);
       }
 
       const fit = this.computeSoloFitRect(soloKey);
@@ -1069,7 +1108,7 @@ export class FabricRelighter {
     pushShoeSole(rightShoeRect, [splitU, 1.0]);
 
     // 1. Blazer / Jacket Back
-    if (jacketOn && outerAssets.back && this.layers.has(outerAssets.back)) {
+    if (jacketOn && outerAssets.back && this.ensureAsset(outerAssets.back)) {
       drawList.push({
         key: outerAssets.back,
         garment: "outer",
@@ -1080,7 +1119,7 @@ export class FabricRelighter {
     }
 
     // 2. Waistcoat / Crewneck Back
-    if (midAssets?.back && this.layers.has(midAssets.back)) {
+    if (midAssets?.back && this.ensureAsset(midAssets.back)) {
       drawList.push({
         key: midAssets.back,
         garment: "mid",
@@ -1091,7 +1130,7 @@ export class FabricRelighter {
     }
 
     // 3. Pants Back
-    if (bottomAssets.back && this.layers.has(bottomAssets.back)) {
+    if (bottomAssets.back && this.ensureAsset(bottomAssets.back)) {
       drawList.push({
         key: bottomAssets.back,
         garment: "bottom",
@@ -1124,7 +1163,7 @@ export class FabricRelighter {
         waistShadowOpacity: params.castShadowOpacity * 0.9,
       });
 
-      if (outfit.tie.enabled && this.layers.has("necktie")) {
+      if (outfit.tie.enabled && this.ensureAsset("necktie")) {
         drawList.push({
           key: "necktie",
           garment: "tie",
@@ -1146,7 +1185,7 @@ export class FabricRelighter {
         occlusion: 1.0,
       });
 
-      if (outfit.belt.enabled && this.layers.has("belt_layer")) {
+      if (outfit.belt.enabled && this.ensureAsset("belt_layer")) {
         drawList.push({
           key: "belt_layer",
           garment: "belt",
@@ -1180,7 +1219,7 @@ export class FabricRelighter {
         shadowOpacity: params.castShadowOpacity,
       });
 
-      if (outfit.tie.enabled && this.layers.has("necktie")) {
+      if (outfit.tie.enabled && this.ensureAsset("necktie")) {
         drawList.push({
           key: "necktie",
           garment: "tie",

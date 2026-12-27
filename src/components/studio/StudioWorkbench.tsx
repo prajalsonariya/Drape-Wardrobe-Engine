@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
+import dynamic from "next/dynamic";
 import {
   Ban,
   Bookmark,
@@ -34,15 +35,28 @@ import {
 import { GARMENT_TEMPLATES, getTemplateDef } from "@/types/templates";
 import { GarmentStageWebGL } from "./GarmentStageWebGL";
 import { LightColorPicker2D } from "./LightColorPicker2D";
-import { LibraryView } from "./LibraryView";
-import { AddPieceSheet } from "./AddPieceSheet";
-import { OutfitBreakdownDrawer } from "./OutfitBreakdownDrawer";
 import { StudioErrorBoundary } from "./StudioErrorBoundary";
 import { APP_NAME } from "@/config/app";
-import { AccountDataSection } from "./AccountDataSection";
-import { CalibrationCardSection } from "./CalibrationCardSection";
-import { ColorProfileSheet } from "./ColorProfileSheet";
-import { BuyCheckSheet } from "./BuyCheckSheet";
+
+const LibraryView = dynamic(() => import("./LibraryView").then((m) => m.LibraryView), { ssr: false });
+const AddPieceSheet = dynamic(() => import("./AddPieceSheet").then((m) => m.AddPieceSheet), { ssr: false });
+const OutfitBreakdownDrawer = dynamic(
+  () => import("./OutfitBreakdownDrawer").then((m) => m.OutfitBreakdownDrawer),
+  { ssr: false }
+);
+const AccountDataSection = dynamic(
+  () => import("./AccountDataSection").then((m) => m.AccountDataSection),
+  { ssr: false }
+);
+const CalibrationCardSection = dynamic(
+  () => import("./CalibrationCardSection").then((m) => m.CalibrationCardSection),
+  { ssr: false }
+);
+const ColorProfileSheet = dynamic(
+  () => import("./ColorProfileSheet").then((m) => m.ColorProfileSheet),
+  { ssr: false }
+);
+const BuyCheckSheet = dynamic(() => import("./BuyCheckSheet").then((m) => m.BuyCheckSheet), { ssr: false });
 import { DressMeMode, RoomIntent, StylingOccasion } from "@/core/domain/colorProfile";
 import { hexToCielab } from "@/core/color/colorSpace";
 import { useCloudSync } from "@/infrastructure/storage/remote/useCloudSync";
