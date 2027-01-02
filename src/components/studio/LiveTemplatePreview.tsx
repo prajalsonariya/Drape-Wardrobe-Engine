@@ -32,23 +32,35 @@ export const LiveTemplatePreview: React.FC<LiveTemplatePreviewProps> = ({
   const assetOverrides = useStudioStore((s) => s.assetOverrides);
   const soleTone = useStudioStore((s) => s.soleTone);
 
+  // Keep latest props in a ref so FabricRelighter's onAssetLoaded callback
+  // never re-renders a stale initial garment/color closure.
+  const latestRef = useRef({
+    slot,
+    templateId,
+    hex,
+    shaderParams,
+    soleTone,
+  });
+  latestRef.current = { slot, templateId, hex, shaderParams, soleTone };
+
   const renderNow = () => {
     const engine = engineRef.current;
     if (!engine) return;
+    const cur = latestRef.current;
     const previewOutfit = {
       ...DEFAULT_OUTFIT,
-      [slot]: {
-        ...DEFAULT_OUTFIT[slot],
-        templateId,
-        hex,
+      [cur.slot]: {
+        ...DEFAULT_OUTFIT[cur.slot],
+        templateId: cur.templateId,
+        hex: cur.hex,
       },
     };
     engine.render({
       outfit: previewOutfit,
       viewMode: "solo",
-      selectedGarment: slot,
-      params: shaderParams,
-      soleTone,
+      selectedGarment: cur.slot,
+      params: cur.shaderParams,
+      soleTone: cur.soleTone,
       compareOriginal: false,
       sceneMood: "gallery",
       environmentOnClothes: false,
@@ -66,6 +78,7 @@ export const LiveTemplatePreview: React.FC<LiveTemplatePreviewProps> = ({
       });
       engineRef.current = engine;
       engine.syncAssets(useStudioStore.getState().assetOverrides);
+      renderNow();
       return () => {
         engine.dispose();
         engineRef.current = null;
@@ -106,7 +119,7 @@ export const LiveTemplatePreview: React.FC<LiveTemplatePreviewProps> = ({
     ro.observe(container);
     return () => ro.disconnect();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [slot, templateId, hex]);
+  }, []);
 
   useEffect(() => {
     renderNow();

@@ -429,6 +429,16 @@ export class FabricRelighter {
     ...DEFAULT_STUDIO_ASSETS,
   };
   private sampleCanvas: HTMLCanvasElement | null = null;
+  private disposed = false;
+  private uniformCache = new Map<string, WebGLUniformLocation | null>();
+
+  private getUniform(prog: WebGLProgram, name: string): WebGLUniformLocation | null {
+    const key = prog === this.fabricProg ? `f:${name}` : `s:${name}`;
+    if (this.uniformCache.has(key)) return this.uniformCache.get(key) ?? null;
+    const loc = this.gl.getUniformLocation(prog, name);
+    this.uniformCache.set(key, loc);
+    return loc;
+  }
   private lastDrawList: DrawEntry[] = [];
   private onAssetLoaded?: () => void;
 
@@ -515,6 +525,7 @@ export class FabricRelighter {
     const img = new Image();
     img.crossOrigin = "anonymous";
     img.onload = () => {
+      if (this.disposed) return;
       if (this.loadingUrls.get(key) !== url) return;
       this.loadingUrls.delete(key);
 
@@ -700,10 +711,10 @@ export class FabricRelighter {
       (rx * 2) / VIRTUAL_W,
       (ry * 2) / VIRTUAL_H,
     ];
-    gl.uniform4f(gl.getUniformLocation(this.shadowProg, "uRect"), ...rect);
-    gl.uniform1f(gl.getUniformLocation(this.shadowProg, "uZoom"), zoom);
-    gl.uniform2f(gl.getUniformLocation(this.shadowProg, "uPan"), pan.x, pan.y);
-    gl.uniform1f(gl.getUniformLocation(this.shadowProg, "uStrength"), strength);
+    gl.uniform4f(this.getUniform(this.shadowProg, "uRect"), ...rect);
+    gl.uniform1f(this.getUniform(this.shadowProg, "uZoom"), zoom);
+    gl.uniform2f(this.getUniform(this.shadowProg, "uPan"), pan.x, pan.y);
+    gl.uniform1f(this.getUniform(this.shadowProg, "uStrength"), strength);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
 
@@ -725,65 +736,65 @@ export class FabricRelighter {
     gl.bindVertexArray(this.vao);
 
     gl.uniform4f(
-      gl.getUniformLocation(this.fabricProg, "uRect"),
+      this.getUniform(this.fabricProg, "uRect"),
       ...this.rectToNorm(drawRect)
     );
-    gl.uniform1f(gl.getUniformLocation(this.fabricProg, "uZoom"), zoom);
-    gl.uniform2f(gl.getUniformLocation(this.fabricProg, "uPan"), pan.x, pan.y);
+    gl.uniform1f(this.getUniform(this.fabricProg, "uZoom"), zoom);
+    gl.uniform2f(this.getUniform(this.fabricProg, "uPan"), pan.x, pan.y);
 
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, layer.tex);
-    gl.uniform1i(gl.getUniformLocation(this.fabricProg, "uTex"), 0);
+    gl.uniform1i(this.getUniform(this.fabricProg, "uTex"), 0);
     gl.uniform2f(
-      gl.getUniformLocation(this.fabricProg, "uTexSize"),
+      this.getUniform(this.fabricProg, "uTexSize"),
       layer.width,
       layer.height
     );
 
     const [r, g, b] = hexToRgb01(entry.hex);
-    gl.uniform3f(gl.getUniformLocation(this.fabricProg, "uTargetColor"), r, g, b);
-    gl.uniform1f(gl.getUniformLocation(this.fabricProg, "uLumMin"), layer.lumMin);
-    gl.uniform1f(gl.getUniformLocation(this.fabricProg, "uLumMid"), layer.lumMid);
-    gl.uniform1f(gl.getUniformLocation(this.fabricProg, "uLumMax"), layer.lumMax);
+    gl.uniform3f(this.getUniform(this.fabricProg, "uTargetColor"), r, g, b);
+    gl.uniform1f(this.getUniform(this.fabricProg, "uLumMin"), layer.lumMin);
+    gl.uniform1f(this.getUniform(this.fabricProg, "uLumMid"), layer.lumMid);
+    gl.uniform1f(this.getUniform(this.fabricProg, "uLumMax"), layer.lumMax);
     gl.uniform1f(
-      gl.getUniformLocation(this.fabricProg, "uFoldContrast"),
+      this.getUniform(this.fabricProg, "uFoldContrast"),
       params.foldContrast
     );
     gl.uniform1f(
-      gl.getUniformLocation(this.fabricProg, "uShadowRichness"),
+      this.getUniform(this.fabricProg, "uShadowRichness"),
       params.shadowRichness
     );
     gl.uniform1f(
-      gl.getUniformLocation(this.fabricProg, "uHighlightLift"),
+      this.getUniform(this.fabricProg, "uHighlightLift"),
       params.highlightLift
     );
     gl.uniform1f(
-      gl.getUniformLocation(this.fabricProg, "uSeamPop"),
+      this.getUniform(this.fabricProg, "uSeamPop"),
       params.seamPop
     );
     gl.uniform1f(
-      gl.getUniformLocation(this.fabricProg, "uEdgeCleanup"),
+      this.getUniform(this.fabricProg, "uEdgeCleanup"),
       params.edgeCleanup
     );
     gl.uniform1f(
-      gl.getUniformLocation(this.fabricProg, "uOcclusion"),
+      this.getUniform(this.fabricProg, "uOcclusion"),
       entry.occlusion
     );
-    gl.uniform1i(gl.getUniformLocation(this.fabricProg, "uEnvMode"), envMode);
+    gl.uniform1i(this.getUniform(this.fabricProg, "uEnvMode"), envMode);
     gl.uniform1i(
-      gl.getUniformLocation(this.fabricProg, "uIsShoe"),
+      this.getUniform(this.fabricProg, "uIsShoe"),
       entry.isShoe ? 1 : 0
     );
     gl.uniform1i(
-      gl.getUniformLocation(this.fabricProg, "uCompareOriginal"),
+      this.getUniform(this.fabricProg, "uCompareOriginal"),
       compareOriginal ? 1 : 0
     );
     gl.uniform1i(
-      gl.getUniformLocation(this.fabricProg, "uUntinted"),
+      this.getUniform(this.fabricProg, "uUntinted"),
       entry.untinted ? 1 : 0
     );
     gl.uniform2f(
-      gl.getUniformLocation(this.fabricProg, "uCropU"),
+      this.getUniform(this.fabricProg, "uCropU"),
       entry.cropU ? entry.cropU[0] : 0.0,
       entry.cropU ? entry.cropU[1] : 1.0
     );
@@ -798,49 +809,49 @@ export class FabricRelighter {
       (entry.shadowOpacity ?? 0) > 0
     ) {
       const shRect = this.fitRect(entry.shadowCasterRect, entry.shadowCasterKey);
-      gl.uniform1i(gl.getUniformLocation(this.fabricProg, "uHasShadow"), 1);
+      gl.uniform1i(this.getUniform(this.fabricProg, "uHasShadow"), 1);
       gl.activeTexture(gl.TEXTURE1);
       gl.bindTexture(gl.TEXTURE_2D, shadowLayer.tex);
-      gl.uniform1i(gl.getUniformLocation(this.fabricProg, "uShadowTex"), 1);
+      gl.uniform1i(this.getUniform(this.fabricProg, "uShadowTex"), 1);
       gl.uniform4f(
-        gl.getUniformLocation(this.fabricProg, "uShadowRect"),
+        this.getUniform(this.fabricProg, "uShadowRect"),
         ...this.rectToNorm(shRect)
       );
       const [ox, oy] = entry.shadowOffsetPx ?? [0, 0];
       gl.uniform2f(
-        gl.getUniformLocation(this.fabricProg, "uShadowOffset"),
+        this.getUniform(this.fabricProg, "uShadowOffset"),
         ox / VIRTUAL_W,
         oy / VIRTUAL_H
       );
       gl.uniform1f(
-        gl.getUniformLocation(this.fabricProg, "uShadowOpacity"),
+        this.getUniform(this.fabricProg, "uShadowOpacity"),
         entry.shadowOpacity ?? 0
       );
     } else {
-      gl.uniform1i(gl.getUniformLocation(this.fabricProg, "uHasShadow"), 0);
+      gl.uniform1i(this.getUniform(this.fabricProg, "uHasShadow"), 0);
     }
 
     const maskLayer = entry.maskKey ? this.layers.get(entry.maskKey) : undefined;
     if (maskLayer && entry.maskRect && entry.maskKey) {
       const mRect = this.fitRect(entry.maskRect, entry.maskKey);
-      gl.uniform1i(gl.getUniformLocation(this.fabricProg, "uHasMask"), 1);
+      gl.uniform1i(this.getUniform(this.fabricProg, "uHasMask"), 1);
       gl.activeTexture(gl.TEXTURE2);
       gl.bindTexture(gl.TEXTURE_2D, maskLayer.tex);
-      gl.uniform1i(gl.getUniformLocation(this.fabricProg, "uMaskTex"), 2);
+      gl.uniform1i(this.getUniform(this.fabricProg, "uMaskTex"), 2);
       gl.uniform4f(
-        gl.getUniformLocation(this.fabricProg, "uMaskRect"),
+        this.getUniform(this.fabricProg, "uMaskRect"),
         ...this.rectToNorm(mRect)
       );
       gl.uniform1f(
-        gl.getUniformLocation(this.fabricProg, "uMaskWaistY"),
+        this.getUniform(this.fabricProg, "uMaskWaistY"),
         entry.maskWaistY ?? PANTS_WAIST_STAGE_Y
       );
       gl.uniform1f(
-        gl.getUniformLocation(this.fabricProg, "uWaistShadowOpacity"),
+        this.getUniform(this.fabricProg, "uWaistShadowOpacity"),
         entry.waistShadowOpacity ?? 0.35
       );
     } else {
-      gl.uniform1i(gl.getUniformLocation(this.fabricProg, "uHasMask"), 0);
+      gl.uniform1i(this.getUniform(this.fabricProg, "uHasMask"), 0);
     }
 
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
@@ -853,18 +864,15 @@ export class FabricRelighter {
   } {
     const def = getTemplateDef(outfit.outer.templateId);
     const wantClosed = outfit.outer.state === "closed";
-    if (
-      wantClosed &&
-      def?.states.closed &&
-      this.ensureAsset(def.states.closed.front)
-    ) {
-      return def.states.closed;
-    }
-    if (def?.states.open && this.ensureAsset(def.states.open.front)) {
-      return def.states.open;
-    }
-    if (def?.states.closed && this.ensureAsset(def.states.closed.front)) {
-      return def.states.closed;
+    const chosen =
+      (wantClosed && def?.states.closed) ||
+      def?.states.open ||
+      def?.states.closed;
+    if (chosen) {
+      this.ensureAsset(chosen.front);
+      if (chosen.back) this.ensureAsset(chosen.back);
+      if (chosen.solo) this.ensureAsset(chosen.solo);
+      return chosen;
     }
     this.ensureAsset("jacket_back");
     this.ensureAsset("jacket_front");
@@ -877,7 +885,8 @@ export class FabricRelighter {
   } | null {
     if (!outfit.mid.enabled) return null;
     const def = getTemplateDef(outfit.mid.templateId);
-    if (def?.states.open && this.ensureAsset(def.states.open.front)) {
+    if (def?.states.open) {
+      this.ensureAsset(def.states.open.front);
       if (def.states.open.back) this.ensureAsset(def.states.open.back);
       return def.states.open;
     }
@@ -892,13 +901,17 @@ export class FabricRelighter {
     if (
       outfit.mid.enabled &&
       outfit.mid.templateId === "crewneck_sweater" &&
-      outfit.base.templateId === "tshirt_default" &&
-      this.ensureAsset("tshirt_crewneck")
+      outfit.base.templateId === "tshirt_default"
     ) {
+      this.ensureAsset("tshirt_crewneck");
       return "tshirt_crewneck";
     }
-    if (!hasLayerOver && def?.solo && this.ensureAsset(def.solo)) return def.solo;
-    if (def?.states.open && this.ensureAsset(def.states.open.front)) {
+    if (!hasLayerOver && def?.solo) {
+      this.ensureAsset(def.solo);
+      return def.solo;
+    }
+    if (def?.states.open) {
+      this.ensureAsset(def.states.open.front);
       return def.states.open.front;
     }
     const fallback: StudioAssetKey = hasLayerOver
@@ -913,7 +926,8 @@ export class FabricRelighter {
     front: StudioAssetKey;
   } {
     const def = getTemplateDef(outfit.bottom.templateId);
-    if (def?.states.open && this.ensureAsset(def.states.open.front)) {
+    if (def?.states.open) {
+      this.ensureAsset(def.states.open.front);
       if (def.states.open.back) this.ensureAsset(def.states.open.back);
       return { back: def.states.open.back, front: def.states.open.front };
     }
@@ -924,7 +938,10 @@ export class FabricRelighter {
 
   private resolveShoesAsset(outfit: OutfitState): StudioAssetKey {
     const def = getTemplateDef(outfit.shoes.templateId);
-    if (def?.solo && this.ensureAsset(def.solo)) return def.solo;
+    if (def?.solo) {
+      this.ensureAsset(def.solo);
+      return def.solo;
+    }
     this.ensureAsset("shoes");
     return "shoes";
   }
@@ -990,10 +1007,14 @@ export class FabricRelighter {
         const outer = this.resolveOuterAssets(outfit);
         soloKey = outer.solo ?? outer.front;
       }
-      if (!soloKey || !this.ensureAsset(soloKey)) {
+      if (!soloKey) {
         soloKey =
           def?.states.open?.front ?? def?.states.closed?.front ?? "tshirt_original";
-        this.ensureAsset(soloKey);
+      }
+      if (!this.ensureAsset(soloKey)) {
+        // Wait cleanly for the requested template texture rather than flashing a stale fallback
+        this.lastDrawList = [];
+        return;
       }
 
       const fit = this.computeSoloFitRect(soloKey);
@@ -1295,6 +1316,10 @@ export class FabricRelighter {
   }
 
   public dispose(): void {
+    this.disposed = true;
+    this.loadingUrls.clear();
+    this.sampleCanvas = null;
+    this.uniformCache.clear();
     const gl = this.gl;
     this.layers.forEach((l) => gl.deleteTexture(l.tex));
     this.layers.clear();

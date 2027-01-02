@@ -41,16 +41,21 @@ export async function pullCloudSnapshot<T = Record<string, unknown>>(): Promise<
       headers: buildHeaders(),
       cache: "no-store",
     });
-    if (!res.ok) return null;
+    if (!res.ok) {
+      console.warn(`[cloudSync] pull failed: HTTP ${res.status}`);
+      return null;
+    }
     const rows = (await res.json()) as CloudSnapshotEnvelope<T>[];
     return rows.length > 0 ? rows[0] : null;
-  } catch {
+  } catch (err) {
+    console.warn("[cloudSync] pull error:", err);
     return null;
   }
 }
 
 export async function pushCloudSnapshot<T = Record<string, unknown>>(
-  payload: T
+  payload: T,
+  updatedAt: string = new Date().toISOString()
 ): Promise<boolean> {
   if (!isCloudSyncConfigured()) return false;
   try {
@@ -64,11 +69,16 @@ export async function pushCloudSnapshot<T = Record<string, unknown>>(
         sync_id: SYNC_ID,
         payload,
         schema_version: 1,
-        updated_at: new Date().toISOString(),
+        updated_at: updatedAt,
       }),
     });
-    return res.ok;
-  } catch {
+    if (!res.ok) {
+      console.warn(`[cloudSync] push failed: HTTP ${res.status}`);
+      return false;
+    }
+    return true;
+  } catch (err) {
+    console.warn("[cloudSync] push error:", err);
     return false;
   }
 }

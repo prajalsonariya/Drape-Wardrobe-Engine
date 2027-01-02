@@ -18,16 +18,8 @@ import {
 const SYNC_META_KEY = "drape_cloud_sync_at_v1";
 const PUSH_DEBOUNCE_MS = 2500;
 
-function pickSyncSlice() {
+function pickStoreRefs() {
   const s = useStudioStore.getState();
-  let rawLocalDb: string | null = null;
-  try {
-    if (typeof window !== "undefined") {
-      rawLocalDb = window.localStorage.getItem(LOCAL_DB_STORAGE_KEY);
-    }
-  } catch {
-    rawLocalDb = null;
-  }
   return {
     library: s.library,
     savedOutfits: s.savedOutfits,
@@ -41,11 +33,40 @@ function pickSyncSlice() {
     roomIntent: s.roomIntent,
     dressMeMode: s.dressMeMode,
     outfit: s.outfit,
-    rawLocalDb,
   };
 }
 
-type SyncSlice = ReturnType<typeof pickSyncSlice>;
+type SyncRefs = ReturnType<typeof pickStoreRefs>;
+type SyncSlice = SyncRefs & { rawLocalDb?: string | null };
+
+function sameSyncRefs(a: SyncRefs, b: SyncRefs): boolean {
+  return (
+    a.library === b.library &&
+    a.savedOutfits === b.savedOutfits &&
+    a.colorProfile === b.colorProfile &&
+    a.wearLogs === b.wearLogs &&
+    a.vetoedSignatures === b.vetoedSignatures &&
+    a.activeProfile === b.activeProfile &&
+    a.activeOrganization === b.activeOrganization &&
+    a.soleTone === b.soleTone &&
+    a.activeOccasion === b.activeOccasion &&
+    a.roomIntent === b.roomIntent &&
+    a.dressMeMode === b.dressMeMode &&
+    a.outfit === b.outfit
+  );
+}
+
+function buildPushPayload(refs: SyncRefs): SyncSlice {
+  let rawLocalDb: string | null = null;
+  try {
+    if (typeof window !== "undefined") {
+      rawLocalDb = window.localStorage.getItem(LOCAL_DB_STORAGE_KEY);
+    }
+  } catch {
+    rawLocalDb = null;
+  }
+  return { ...refs, rawLocalDb };
+}
 
 function readLocalSyncTs(): number {
   try {
@@ -144,15 +165,18 @@ async function persistRemoteIntoLocalDb(remote: SyncSlice): Promise<void> {
 /**
  * Automatic background cloud sync hook for single-user cross-device sync.
  * - Waits until local services hydration (`servicesReady`) finishes first
- * - Always recovers from cloud if local library is empty while cloud has items
+ * - Uses O(1) reference checks (zero JSON.stringify on unrelated UI clicks)
+ * - Deduplicates concurrent pulls & prevents stale pulls from overwriting newer local edits
  * - Persists pulled cloud snapshots into BOTH Zustand and local DB (`wardrobe_db_v1`)
  * - Never pushes an empty library over a non-empty cloud snapshot
  */
 export function useCloudSync(hydrated: boolean, servicesReady: boolean): void {
   const applyingRemoteRef = useRef(false);
-  const lastFingerprintRef = useRef<string>("");
+  const lastRefsRef = useRef<SyncRefs | null>(null);
   const lastKnownRemoteCountRef = useRef<number>(0);
   const pushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pullInFlightRef = useRef(false);
+  const localEditGenRef = useRef(0);
 
   useEffect(() => {
     if (!hydrated || !servicesReady || !isCloudSyncConfigured()) return;
@@ -160,101 +184,116 @@ export function useCloudSync(hydrated: boolean, servicesReady: boolean): void {
     let disposed = false;
 
     const doPull = async () => {
-      const env = await pullCloudSnapshot<SyncSlice>();
-      if (disposed) return;
+      if (pullInFlightRef.current) return;
+      pullInFlightRef.current = true;
+      const startGen = localEditGenRef.current;
 
-      const localSlice = pickSyncSlice();
-      const localTs = readLocalSyncTs();
+      try {
+        const env = await pullCloudSnapshot<SyncSlice>();
+        if (disposed || localEditGenRef.current !== startGen) {
+          // A newer local edit happened while this pull was in flight — do not clobber it
+          return;
+        }
 
-      if (!env || !env.payload) {
-        if (localSlice.library.length > 0 || localSlice.colorProfile) {
-          const ok = await pushCloudSnapshot(localSlice);
-          if (ok && !disposed) {
-            lastKnownRemoteCountRef.current = localSlice.library.length;
-            writeLocalSyncTs(Date.now());
+        const localRefs = pickStoreRefs();
+        const localTs = readLocalSyncTs();
+
+        if (!env || !env.payload) {
+          if (localRefs.library.length > 0 || localRefs.colorProfile) {
+            const stamp = new Date().toISOString();
+            const ok = await pushCloudSnapshot(buildPushPayload(localRefs), stamp);
+            if (ok && !disposed) {
+              lastKnownRemoteCountRef.current = localRefs.library.length;
+              writeLocalSyncTs(Date.parse(stamp));
+            }
           }
+          return;
         }
-        return;
-      }
 
-      const remoteCount = env.payload.library?.length ?? 0;
-      lastKnownRemoteCountRef.current = remoteCount;
+        const remoteCount = env.payload.library?.length ?? 0;
+        lastKnownRemoteCountRef.current = remoteCount;
 
-      const remoteTs = Date.parse(env.updated_at);
-      const localEmpty = localSlice.library.length === 0;
-      const remoteHasItems = remoteCount > 0;
+        const remoteTs = Date.parse(env.updated_at);
+        const localEmpty = localRefs.library.length === 0;
+        const remoteHasItems = remoteCount > 0;
 
-      // Always pull when local is empty and remote has items (recovers immediately!)
-      // Otherwise pull only when remote snapshot is strictly newer.
-      const shouldApplyRemote =
-        (localEmpty && remoteHasItems) ||
-        (Number.isFinite(remoteTs) && remoteTs > localTs && (remoteHasItems || localEmpty));
+        // Always pull when local is empty and remote has items (recovers immediately!)
+        // Otherwise pull only when remote snapshot is strictly newer.
+        const shouldApplyRemote =
+          (localEmpty && remoteHasItems) ||
+          (Number.isFinite(remoteTs) && remoteTs > localTs && (remoteHasItems || localEmpty));
 
-      if (shouldApplyRemote) {
-        applyingRemoteRef.current = true;
-        try {
-          await persistRemoteIntoLocalDb(env.payload);
-          if (disposed) return;
+        if (shouldApplyRemote) {
+          applyingRemoteRef.current = true;
+          try {
+            await persistRemoteIntoLocalDb(env.payload);
+            if (disposed || localEditGenRef.current !== startGen) return;
 
-          useStudioStore.setState({
-            ...(env.payload.library ? { library: env.payload.library } : {}),
-            ...(env.payload.savedOutfits ? { savedOutfits: env.payload.savedOutfits } : {}),
-            ...(env.payload.colorProfile !== undefined
-              ? { colorProfile: env.payload.colorProfile }
-              : {}),
-            ...(env.payload.wearLogs ? { wearLogs: env.payload.wearLogs } : {}),
-            ...(env.payload.vetoedSignatures
-              ? { vetoedSignatures: env.payload.vetoedSignatures }
-              : {}),
-            ...(env.payload.activeProfile !== undefined
-              ? { activeProfile: env.payload.activeProfile }
-              : {}),
-            ...(env.payload.activeOrganization !== undefined
-              ? { activeOrganization: env.payload.activeOrganization }
-              : {}),
-            ...(env.payload.soleTone ? { soleTone: env.payload.soleTone } : {}),
-            ...(env.payload.activeOccasion ? { activeOccasion: env.payload.activeOccasion } : {}),
-            ...(env.payload.roomIntent ? { roomIntent: env.payload.roomIntent } : {}),
-            ...(env.payload.dressMeMode ? { dressMeMode: env.payload.dressMeMode } : {}),
-            ...(env.payload.outfit ? { outfit: env.payload.outfit } : {}),
-          });
+            useStudioStore.setState({
+              ...(env.payload.library ? { library: env.payload.library } : {}),
+              ...(env.payload.savedOutfits ? { savedOutfits: env.payload.savedOutfits } : {}),
+              ...(env.payload.colorProfile !== undefined
+                ? { colorProfile: env.payload.colorProfile }
+                : {}),
+              ...(env.payload.wearLogs ? { wearLogs: env.payload.wearLogs } : {}),
+              ...(env.payload.vetoedSignatures
+                ? { vetoedSignatures: env.payload.vetoedSignatures }
+                : {}),
+              ...(env.payload.activeProfile !== undefined
+                ? { activeProfile: env.payload.activeProfile }
+                : {}),
+              ...(env.payload.activeOrganization !== undefined
+                ? { activeOrganization: env.payload.activeOrganization }
+                : {}),
+              ...(env.payload.soleTone ? { soleTone: env.payload.soleTone } : {}),
+              ...(env.payload.activeOccasion ? { activeOccasion: env.payload.activeOccasion } : {}),
+              ...(env.payload.roomIntent ? { roomIntent: env.payload.roomIntent } : {}),
+              ...(env.payload.dressMeMode ? { dressMeMode: env.payload.dressMeMode } : {}),
+              ...(env.payload.outfit ? { outfit: env.payload.outfit } : {}),
+            });
 
-          lastFingerprintRef.current = JSON.stringify(pickSyncSlice());
-          writeLocalSyncTs(Number.isFinite(remoteTs) ? remoteTs : Date.now());
-        } finally {
-          applyingRemoteRef.current = false;
+            lastRefsRef.current = pickStoreRefs();
+            writeLocalSyncTs(Number.isFinite(remoteTs) ? remoteTs : Date.now());
+          } finally {
+            applyingRemoteRef.current = false;
+          }
+        } else {
+          lastRefsRef.current = localRefs;
         }
-      } else {
-        lastFingerprintRef.current = JSON.stringify(localSlice);
+      } finally {
+        pullInFlightRef.current = false;
       }
     };
 
-    lastFingerprintRef.current = JSON.stringify(pickSyncSlice());
+    lastRefsRef.current = pickStoreRefs();
     void doPull();
 
     const unsub = useStudioStore.subscribe(() => {
       if (applyingRemoteRef.current) return;
-      const nextSlice = pickSyncSlice();
-      const fp = JSON.stringify(nextSlice);
-      if (fp === lastFingerprintRef.current) return;
-      lastFingerprintRef.current = fp;
+      const nextRefs = pickStoreRefs();
+      if (lastRefsRef.current && sameSyncRefs(lastRefsRef.current, nextRefs)) {
+        return;
+      }
+      lastRefsRef.current = nextRefs;
+      localEditGenRef.current += 1;
 
       // Safety guard: never wipe a non-empty cloud library with an empty local state
-      if (nextSlice.library.length === 0 && lastKnownRemoteCountRef.current > 0) {
+      if (nextRefs.library.length === 0 && lastKnownRemoteCountRef.current > 0) {
         return;
       }
 
       if (pushTimerRef.current) clearTimeout(pushTimerRef.current);
       pushTimerRef.current = setTimeout(async () => {
         if (disposed) return;
-        const latest = pickSyncSlice();
-        if (latest.library.length === 0 && lastKnownRemoteCountRef.current > 0) {
+        const latestRefs = pickStoreRefs();
+        if (latestRefs.library.length === 0 && lastKnownRemoteCountRef.current > 0) {
           return;
         }
-        const ok = await pushCloudSnapshot(latest);
+        const stamp = new Date().toISOString();
+        const ok = await pushCloudSnapshot(buildPushPayload(latestRefs), stamp);
         if (ok && !disposed) {
-          lastKnownRemoteCountRef.current = latest.library.length;
-          writeLocalSyncTs(Date.now());
+          lastKnownRemoteCountRef.current = latestRefs.library.length;
+          writeLocalSyncTs(Date.parse(stamp));
         }
       }, PUSH_DEBOUNCE_MS);
     });
